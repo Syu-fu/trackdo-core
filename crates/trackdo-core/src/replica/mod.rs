@@ -6,6 +6,7 @@
 
 mod healing;
 mod recurrence_commands;
+mod recurrence_pause;
 mod republish;
 mod subtasks;
 mod tag_commands;
@@ -53,6 +54,10 @@ pub enum CommandError {
     RRule(#[from] RRuleError),
     #[error(transparent)]
     Recurrence(#[from] RecurrenceError),
+    #[error("task {0:?} does not repeat")]
+    NotRepeating(TaskId),
+    #[error("task {0:?} is paused")]
+    Paused(TaskId),
     #[error("moving {task:?} under {parent:?} would create a cycle")]
     Cycle { task: TaskId, parent: TaskId },
     #[error("time entry {0:?} does not exist")]

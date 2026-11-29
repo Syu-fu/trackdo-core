@@ -368,6 +368,8 @@ enum Edit {
     Repeat(usize, Option<(&'static str, RecurrenceBasis)>),
     /// Minutes, or `None` to clear the estimate.
     SetEstimate(usize, Option<u32>),
+    /// `true` pauses a repeating task, `false` resumes it.
+    Pause(usize, bool),
     Start(usize),
     Stop(usize),
     /// Start and optional stop, as milliseconds before now.
@@ -438,6 +440,7 @@ fn edit() -> impl Strategy<Value = Edit> {
             .prop_map(|(i, repeat)| Edit::Repeat(i, repeat)),
         1 => (i(), prop::option::of(prop::sample::select(vec![15u32, 30, 90])))
             .prop_map(|(i, minutes)| Edit::SetEstimate(i, minutes)),
+        1 => (i(), any::<bool>()).prop_map(|(i, pause)| Edit::Pause(i, pause)),
         3 => i().prop_map(Edit::Start),
         1 => i().prop_map(Edit::Stop),
         1 => (i(), ago(), prop::option::of(ago()))
@@ -505,6 +508,8 @@ fn run_edit(node: &mut Node, edit: &Edit) {
             let estimate = minutes.map(|minutes| Estimate::from_minutes(minutes).unwrap());
             on(node, task, |r, id| r.set_estimate(id, estimate))
         }
+        Edit::Pause(_, true) => on(node, task, Replica::pause_recurrence),
+        Edit::Pause(_, false) => on(node, task, Replica::resume_recurrence),
         Edit::SetDue(_, day) => {
             let due = day.map(|day| Date::new(2026, 10, day).unwrap());
             on(node, task, |r, id| r.set_due(id, due))
@@ -530,7 +535,9 @@ fn run_edit(node: &mut Node, edit: &Edit) {
             | CommandError::StopBeforeStart { .. }
             | CommandError::Cycle { .. }
             | CommandError::TagDeleted(_)
-            | CommandError::TagNameTaken(_),
+            | CommandError::TagNameTaken(_)
+            | CommandError::NotRepeating(_)
+            | CommandError::Paused(_),
         ) => {}
         // An entry may arrive before its task does.
         Err(CommandError::NotFound(_))
@@ -556,6 +563,7 @@ fn edit_index(edit: &Edit) -> usize {
         | Edit::Schedule(i, _)
         | Edit::Repeat(i, _)
         | Edit::SetEstimate(i, _)
+        | Edit::Pause(i, _)
         | Edit::Start(i)
         | Edit::Stop(i)
         | Edit::SetTimes(i, ..)
@@ -631,6 +639,7 @@ fn task_hlcs(task: &Task) -> impl Iterator<Item = Hlc> + '_ {
         task.registers().recurrence.as_ref().map(Lww::hlc),
         task.registers().estimate.as_ref().map(Lww::hlc),
         task.registers().occurrence_start.as_ref().map(Lww::hlc),
+        task.registers().paused.as_ref().map(Lww::hlc),
     ]
     .into_iter()
     .flatten()

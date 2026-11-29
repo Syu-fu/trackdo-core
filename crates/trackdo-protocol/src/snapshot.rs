@@ -63,6 +63,8 @@ pub struct TaskDto {
     /// Unix milliseconds.
     #[serde(default)]
     pub occurrence_start: Option<RegisterDto<u64>>,
+    #[serde(default)]
+    pub paused: Option<RegisterDto<bool>>,
     /// One register per tag ever written to the task, ordered by tag id.
     #[serde(default)]
     pub tags: Vec<TaskTagDto>,
@@ -187,6 +189,10 @@ impl From<&Task> for TaskDto {
                 .occurrence_start
                 .as_ref()
                 .map(|reg| encode(reg, |Timestamp(start)| *start)),
+            paused: registers
+                .paused
+                .as_ref()
+                .map(|reg| encode(reg, |paused| *paused)),
             tags: registers
                 .tags
                 .iter()
@@ -251,6 +257,7 @@ impl TryFrom<TaskDto> for Task {
                 recurrence,
                 estimate,
                 occurrence_start: dto.occurrence_start.map(|reg| decode(reg, Timestamp)),
+                paused: dto.paused.map(|reg| decode(reg, |paused| paused)),
                 tags: decode_task_tags(dto.tags),
             },
         ))
@@ -377,6 +384,7 @@ pub(crate) mod tests {
                 &TaskChange::OccurrenceStart(Timestamp(1_730_000_000_000)),
                 at(1_730_000_001_000),
             )
+            .apply(&TaskChange::Paused(true), at(1_730_000_001_000))
     }
 
     fn partial_task() -> Task {
@@ -504,6 +512,7 @@ pub(crate) mod tests {
         assert_eq!(task.registers().recurrence, None);
         assert_eq!(task.registers().estimate, None);
         assert_eq!(task.registers().occurrence_start, None);
+        assert_eq!(task.registers().paused, None);
         assert!(task.registers().tags.is_empty());
     }
 
@@ -575,6 +584,7 @@ pub(crate) mod tests {
             )
             .prop_map(TaskChange::Estimate),
             any::<u64>().prop_map(|start| TaskChange::OccurrenceStart(Timestamp(start))),
+            any::<bool>().prop_map(TaskChange::Paused),
             (any::<u128>(), any::<bool>()).prop_map(|(tag, tagged)| TaskChange::Tag {
                 tag: TagId(tag),
                 tagged

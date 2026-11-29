@@ -31,9 +31,13 @@ impl<C: Clock, G: IdGen> Replica<C, G> {
     }
 
     /// Also stops the task's running timer. A repeating task moves to its
-    /// next occurrence instead; see [`Replica::set_recurrence`].
+    /// next occurrence instead; see [`Replica::set_recurrence`]. A paused one
+    /// cannot be completed until it is resumed.
     pub fn complete(&mut self, id: TaskId) -> Result<(), CommandError> {
         self.ensure_editable(id)?;
+        if self.tasks[&id].is_paused() {
+            return Err(CommandError::Paused(id));
+        }
         let stops = self.stop_running(self.now(), |entry| entry.task_id() == id);
         let completion = self.completion(id);
         self.emit(stops.into_iter().chain(completion).collect())

@@ -5,12 +5,13 @@ use crate::env::{Clock, IdGen};
 use crate::op::OpTarget;
 use crate::recurrence::{Recurrence, RecurrenceBasis};
 use crate::rrule::RRule;
-use crate::task::{Task, TaskChange, TaskId, TaskStatus};
+use crate::task::{TaskChange, TaskId, TaskStatus};
 
 impl<C: Clock, G: IdGen> Replica<C, G> {
     /// Makes `id` repeat by `rule`, an RFC 5545 recurrence rule of whole
     /// days, starting from its due date. A task without one becomes due
-    /// today, which is then the first occurrence.
+    /// today, which is then the first occurrence. A paused task stays paused
+    /// and without a due date.
     pub fn set_recurrence(
         &mut self,
         id: TaskId,
@@ -19,11 +20,12 @@ impl<C: Clock, G: IdGen> Replica<C, G> {
     ) -> Result<(), CommandError> {
         self.ensure_editable(id)?;
         let rule = RRule::parse(rule)?;
-        let due = self.tasks.get(&id).and_then(Task::due);
+        let task = &self.tasks[&id];
+        let due = task.due();
         let start = due.unwrap_or_else(|| self.clock.today());
         let recurrence = Recurrence::new(rule, start, basis)?;
         let mut changes = vec![TaskChange::Recurrence(Some(recurrence))];
-        if due.is_none() {
+        if due.is_none() && !task.is_paused() {
             changes.push(TaskChange::Due(Some(start)));
         }
         self.emit_task(id, changes)
@@ -88,10 +90,15 @@ impl<C: Clock, G: IdGen> Replica<C, G> {
         found
     }
 
-    /// Keeps the due date as it is.
+    /// Keeps the due date as it is. A paused task is resumed too, so it does
+    /// not come back paused when it repeats again.
     pub fn clear_recurrence(&mut self, id: TaskId) -> Result<(), CommandError> {
         self.ensure_editable(id)?;
-        self.emit_task(id, vec![TaskChange::Recurrence(None)])
+        let mut changes = vec![TaskChange::Recurrence(None)];
+        if self.tasks[&id].is_paused() {
+            changes.push(TaskChange::Paused(false));
+        }
+        self.emit_task(id, changes)
     }
 }
 

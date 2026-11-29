@@ -69,6 +69,8 @@ pub enum TaskChangeDto {
     /// Unix milliseconds at which the current occurrence of a repeating task
     /// began.
     OccurrenceStart(u64),
+    /// Whether a repeating task is paused.
+    Paused(bool),
     /// Adds (`tagged: true`) or removes one tag.
     Tag {
         tag_id: Uuid,
@@ -210,6 +212,7 @@ impl From<&TaskChange> for TaskChangeDto {
             }
             TaskChange::Estimate(estimate) => Self::Estimate(estimate.map(Estimate::minutes)),
             TaskChange::OccurrenceStart(Timestamp(start)) => Self::OccurrenceStart(*start),
+            TaskChange::Paused(paused) => Self::Paused(*paused),
             TaskChange::Tag { tag, tagged } => Self::Tag {
                 tag_id: Uuid::from_u128(tag.0),
                 tagged: *tagged,
@@ -242,6 +245,7 @@ impl TryFrom<TaskChangeDto> for TaskChange {
                 minutes.map(Estimate::from_minutes).transpose()?,
             )),
             TaskChangeDto::OccurrenceStart(start) => Ok(Self::OccurrenceStart(Timestamp(start))),
+            TaskChangeDto::Paused(paused) => Ok(Self::Paused(paused)),
             TaskChangeDto::Tag { tag_id, tagged } => Ok(Self::Tag {
                 tag: TagId(tag_id.as_u128()),
                 tagged,
@@ -437,6 +441,11 @@ pub(crate) mod tests {
         insta::assert_json_snapshot!(OpDto::from(&op(TaskChange::OccurrenceStart(Timestamp(
             1_730_100_000_000
         )))));
+    }
+
+    #[test]
+    fn paused_op_wire_format() {
+        insta::assert_json_snapshot!(OpDto::from(&op(TaskChange::Paused(true))));
     }
 
     #[test]
@@ -650,6 +659,7 @@ pub(crate) mod tests {
             )
             .prop_map(TaskChange::Estimate),
             any::<u64>().prop_map(|start| TaskChange::OccurrenceStart(Timestamp(start))),
+            any::<bool>().prop_map(TaskChange::Paused),
             (any::<u128>(), any::<bool>()).prop_map(|(tag, tagged)| TaskChange::Tag {
                 tag: TagId(tag),
                 tagged

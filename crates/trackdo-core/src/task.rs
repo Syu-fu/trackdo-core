@@ -51,6 +51,9 @@ pub enum TaskChange {
     /// When the current occurrence of a repeating task began: the moment the
     /// previous one was completed.
     OccurrenceStart(Timestamp),
+    /// Whether a repeating task is paused: it has no due date and does not
+    /// repeat until resumed.
+    Paused(bool),
     /// Adds or removes one tag, leaving the others as they are.
     Tag {
         tag: TagId,
@@ -74,6 +77,7 @@ pub struct TaskRegisters {
     pub recurrence: Option<Lww<Option<Recurrence>>>,
     pub estimate: Option<Lww<Option<Estimate>>>,
     pub occurrence_start: Option<Lww<Timestamp>>,
+    pub paused: Option<Lww<bool>>,
     /// Whether each tag ever written is on the task.
     pub tags: BTreeMap<TagId, Lww<bool>>,
 }
@@ -101,6 +105,7 @@ impl Task {
                 recurrence: None,
                 estimate: None,
                 occurrence_start: None,
+                paused: None,
                 tags: BTreeMap::new(),
             },
         }
@@ -190,6 +195,17 @@ impl Task {
             .map(|start| *start.value())
     }
 
+    /// Whether the task repeats and is paused. A pause written to a task
+    /// that has stopped repeating has no effect.
+    pub fn is_paused(&self) -> bool {
+        self.recurrence().is_some()
+            && self
+                .registers
+                .paused
+                .as_ref()
+                .is_some_and(|paused| *paused.value())
+    }
+
     /// Ids of the tags on the task, including tags that are deleted or not
     /// received yet.
     pub fn tag_ids(&self) -> impl Iterator<Item = TagId> + '_ {
@@ -256,6 +272,10 @@ impl Task {
                 occurrence_start: Some(write(&current.occurrence_start, *start, hlc)),
                 ..current.clone()
             },
+            TaskChange::Paused(paused) => TaskRegisters {
+                paused: Some(write(&current.paused, *paused, hlc)),
+                ..current.clone()
+            },
             TaskChange::Tag { tag, tagged } => {
                 let mut tags = current.tags.clone();
                 tags.insert(*tag, write(&current.tags.get(tag).cloned(), *tagged, hlc));
@@ -285,6 +305,7 @@ impl Task {
             recurrence,
             estimate,
             occurrence_start,
+            paused,
             tags,
         } = &self.registers;
         let title = title
@@ -321,6 +342,9 @@ impl Task {
         let occurrence_start = occurrence_start
             .as_ref()
             .map(|start| (TaskChange::OccurrenceStart(*start.value()), start.hlc()));
+        let paused = paused
+            .as_ref()
+            .map(|paused| (TaskChange::Paused(*paused.value()), paused.hlc()));
         [
             title,
             status,
@@ -333,6 +357,7 @@ impl Task {
             recurrence,
             estimate,
             occurrence_start,
+            paused,
         ]
         .into_iter()
         .flatten()
@@ -369,6 +394,7 @@ impl Task {
                 recurrence: join(&a.recurrence, &b.recurrence),
                 estimate: join(&a.estimate, &b.estimate),
                 occurrence_start: join(&a.occurrence_start, &b.occurrence_start),
+                paused: join(&a.paused, &b.paused),
                 tags: join_tags(&a.tags, &b.tags),
             },
         }
@@ -515,6 +541,20 @@ mod tests {
     }
 
     #[test]
+    fn paused_takes_effect_only_while_the_task_repeats() {
+        let task = Task::empty(ID).apply(&TaskChange::Paused(true), at(1, A));
+        assert!(!task.is_paused());
+
+        let task = task.apply(&TaskChange::Recurrence(Some(weekly(1))), at(2, A));
+        assert!(task.is_paused());
+
+        let task = task
+            .apply(&TaskChange::Paused(false), at(4, B))
+            .apply(&TaskChange::Paused(true), at(3, A));
+        assert!(!task.is_paused());
+    }
+
+    #[test]
     fn due_date_follows_newest_write_and_can_be_cleared() {
         let task = Task::empty(ID);
         assert_eq!(task.due(), None);
@@ -639,6 +679,7 @@ mod tests {
             prop::option::of(1u8..3).prop_map(|day| TaskChange::Recurrence(day.map(weekly))),
             prop::option::of(1u32..3).prop_map(|time| TaskChange::Estimate(time.map(minutes))),
             (0u64..3).prop_map(|time| TaskChange::OccurrenceStart(Timestamp(time))),
+            any::<bool>().prop_map(TaskChange::Paused),
             (0u128..3, any::<bool>()).prop_map(|(tag, on)| tagged(TagId(tag), on)),
         ]
     }
@@ -673,6 +714,7 @@ mod tests {
             recurrence: Some(Lww::new(Some(weekly(1)), at(8, B))),
             estimate: Some(Lww::new(Some(minutes(25)), at(9, A))),
             occurrence_start: Some(Lww::new(Timestamp(11), at(10, B))),
+            paused: Some(Lww::new(true, at(11, A))),
             tags: BTreeMap::from([(TagId(1), Lww::new(true, at(9, B)))]),
         };
 
