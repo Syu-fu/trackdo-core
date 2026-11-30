@@ -6,6 +6,7 @@ use super::{Replica, Snapshot};
 use crate::env::{Clock, IdGen};
 use crate::folder::Folder;
 use crate::hlc::Hlc;
+use crate::occurrence::Occurrence;
 use crate::op::{Op, OpTarget};
 use crate::tag::Tag;
 use crate::task::Task;
@@ -24,6 +25,7 @@ impl<C: Clock, G: IdGen> Replica<C, G> {
             .chain(self.missing_entry_writes(&snapshot.time_entries))
             .chain(self.missing_tag_writes(&snapshot.tags))
             .chain(self.missing_folder_writes(&snapshot.folders))
+            .chain(self.missing_occurrence_writes(&snapshot.occurrences))
             .filter(|(target, hlc)| {
                 !self
                     .pending
@@ -86,6 +88,34 @@ impl<C: Clock, G: IdGen> Replica<C, G> {
         })
     }
 
+    fn missing_occurrence_writes(
+        &self,
+        snapshot: &[Occurrence],
+    ) -> impl Iterator<Item = (OpTarget, Hlc)> {
+        let known: BTreeMap<_, _> = snapshot
+            .iter()
+            .map(|occurrence| (occurrence.key(), occurrence))
+            .collect();
+        self.occurrences.values().flat_map(move |occurrence| {
+            let (task_id, date) = occurrence.key();
+            let held = known.get(&occurrence.key()).map_or_else(
+                || Occurrence::empty(task_id, date),
+                |&occurrence| occurrence.clone(),
+            );
+            occurrence
+                .writes()
+                .filter(move |(change, hlc)| held.apply(change, *hlc) != held)
+                .map(move |(change, hlc)| {
+                    let target = OpTarget::Occurrence {
+                        task_id,
+                        date,
+                        change,
+                    };
+                    (target, hlc)
+                })
+        })
+    }
+
     fn missing_entry_writes(
         &self,
         snapshot: &[TimeEntry],
@@ -115,8 +145,10 @@ impl<C: Clock, G: IdGen> Replica<C, G> {
 mod tests {
     use super::super::Snapshot;
     use super::super::test_support::*;
+    use crate::date::Date;
     use crate::folder::{Folder, FolderChange, FolderId, FolderName};
     use crate::hlc::Hlc;
+    use crate::occurrence::{OccurrenceChange, Outcome, Resolution};
     use crate::op::{LogId, Op, OpId, OpTarget, Seq};
     use crate::tag::{Tag, TagChange, TagId, TagName};
     use crate::task::{Task, TaskChange, TaskId, TaskStatus};
@@ -132,6 +164,7 @@ mod tests {
             time_entries,
             tags: Vec::new(),
             folders: Vec::new(),
+            occurrences: Vec::new(),
             seq: None,
         }
     }
@@ -228,6 +261,27 @@ mod tests {
         replica.apply_snapshot(&restored).unwrap();
 
         assert_eq!(writes(&replica), vec![(deleted.target, deleted.hlc)]);
+    }
+
+    #[test]
+    fn republishes_occurrence_writes_a_replaced_log_lacks() {
+        let skipped = Op::occurrence(
+            OpId(900),
+            TASK,
+            Date::new(2026, 11, 2).unwrap(),
+            Hlc::new(NOW - 10, 0, OTHER),
+            OccurrenceChange::Resolution(Resolution {
+                outcome: Outcome::Skipped,
+                at: Timestamp(NOW - 10),
+            }),
+        );
+        let mut replica = synced(&[skipped.clone()]);
+
+        replica
+            .apply_snapshot(&snapshot(RESTORED, Vec::new(), Vec::new()))
+            .unwrap();
+
+        assert_eq!(writes(&replica), vec![(skipped.target, skipped.hlc)]);
     }
 
     #[test]

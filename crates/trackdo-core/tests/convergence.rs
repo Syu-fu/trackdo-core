@@ -15,6 +15,7 @@ use trackdo_core::estimate::Estimate;
 use trackdo_core::folder::{Folder, FolderId};
 use trackdo_core::hlc::{DeviceId, Hlc};
 use trackdo_core::lww::Lww;
+use trackdo_core::occurrence::Occurrence;
 use trackdo_core::op::{LogId, Op, OpId, OpTarget, Seq};
 use trackdo_core::recurrence::RecurrenceBasis;
 use trackdo_core::replica::{CommandError, Replica, Snapshot};
@@ -23,7 +24,13 @@ use trackdo_core::task::{Task, TaskId, TaskPriority};
 use trackdo_core::time_entry::{TimeEntry, TimeEntryId, Timestamp};
 
 /// Everything replicas must agree on.
-type State = (Vec<Task>, Vec<TimeEntry>, Vec<Tag>, Vec<Folder>);
+type State = (
+    Vec<Task>,
+    Vec<TimeEntry>,
+    Vec<Tag>,
+    Vec<Folder>,
+    Vec<Occurrence>,
+);
 
 const REPLICAS: usize = 3;
 /// Rounds of sending and receiving after which healing must have settled.
@@ -114,7 +121,7 @@ impl Server {
     }
 
     fn snapshot(&self) -> Snapshot {
-        let (tasks, time_entries, tags, folders) = replay_log(self);
+        let (tasks, time_entries, tags, folders, occurrences) = replay_log(self);
         let seq = (!self.log.is_empty()).then_some(Seq(self.log.len() as u64));
         Snapshot {
             log_id: self.log_id,
@@ -122,6 +129,7 @@ impl Server {
             time_entries,
             tags,
             folders,
+            occurrences,
             seq,
         }
     }
@@ -185,10 +193,12 @@ impl Node {
         let entry_hlcs = snapshot.time_entries.iter().flat_map(entry_hlcs);
         let tag_hlcs = snapshot.tags.iter().flat_map(tag_hlcs);
         let folder_hlcs = snapshot.folders.iter().flat_map(folder_hlcs);
+        let occurrence_hlcs = snapshot.occurrences.iter().flat_map(occurrence_hlcs);
         let observed: Vec<Hlc> = task_hlcs
             .chain(entry_hlcs)
             .chain(tag_hlcs)
             .chain(folder_hlcs)
+            .chain(occurrence_hlcs)
             .collect();
         self.emitting(
             |replica| replica.apply_snapshot(&snapshot).unwrap(),
@@ -303,7 +313,12 @@ impl Node {
         let entries = self.replica.time_entries().flat_map(entry_hlcs);
         let tags = self.replica.tags().flat_map(tag_hlcs);
         let folders = self.replica.folders().flat_map(folder_hlcs);
-        tasks.chain(entries).chain(tags).chain(folders)
+        let occurrences = self.replica.occurrences().flat_map(occurrence_hlcs);
+        tasks
+            .chain(entries)
+            .chain(tags)
+            .chain(folders)
+            .chain(occurrences)
     }
 
     fn observe(&mut self, hlc: Hlc) {
@@ -316,6 +331,7 @@ impl Node {
             self.replica.time_entries().cloned().collect(),
             self.replica.tags().cloned().collect(),
             self.replica.folders().cloned().collect(),
+            self.replica.occurrences().cloned().collect(),
         )
     }
 
@@ -374,6 +390,7 @@ enum Edit {
     Create(String),
     Rename(usize, String),
     Complete(usize),
+    Skip(usize),
     Reopen(usize),
     Delete(usize),
     SetPriority(usize, TaskPriority),
@@ -453,6 +470,7 @@ fn edit() -> impl Strategy<Value = Edit> {
         1 => title().prop_map(Edit::Create),
         1 => (i(), title()).prop_map(|(i, t)| Edit::Rename(i, t)),
         1 => i().prop_map(Edit::Complete),
+        1 => i().prop_map(Edit::Skip),
         1 => i().prop_map(Edit::Reopen),
         1 => i().prop_map(Edit::Delete),
         1 => (i(), priority()).prop_map(|(i, p)| Edit::SetPriority(i, p)),
@@ -537,6 +555,7 @@ fn run_edit(node: &mut Node, edit: &Edit) {
         },
         Edit::Rename(_, title) => on(node, task, |r, id| r.rename(id, title)),
         Edit::Complete(_) => on(node, task, Replica::complete),
+        Edit::Skip(_) => on(node, task, Replica::skip_occurrence),
         Edit::Reopen(_) => on(node, task, Replica::reopen),
         Edit::Delete(_) => on(node, task, Replica::delete),
         Edit::SetPriority(_, priority) => on(node, task, |r, id| r.set_priority(id, *priority)),
@@ -607,6 +626,7 @@ fn edit_index(edit: &Edit) -> usize {
         Edit::Create(_) | Edit::CreateTag(_) | Edit::CreateFolder(_) => 0,
         Edit::Rename(i, _)
         | Edit::Complete(i)
+        | Edit::Skip(i)
         | Edit::Reopen(i)
         | Edit::Delete(i)
         | Edit::SetPriority(i, _)
@@ -715,6 +735,10 @@ fn entry_hlcs(entry: &TimeEntry) -> impl Iterator<Item = Hlc> {
     .flatten()
 }
 
+fn occurrence_hlcs(occurrence: &Occurrence) -> impl Iterator<Item = Hlc> {
+    occurrence.resolution_register().map(Lww::hlc).into_iter()
+}
+
 fn tag_hlcs(tag: &Tag) -> impl Iterator<Item = Hlc> {
     [
         tag.registers().name.as_ref().map(Lww::hlc),
@@ -742,6 +766,7 @@ fn replay_log(server: &Server) -> State {
     let mut entries = BTreeMap::new();
     let mut tags = BTreeMap::new();
     let mut folders = BTreeMap::new();
+    let mut occurrences = BTreeMap::new();
     for op in &server.log {
         match &op.target {
             OpTarget::Task { task_id, change } => {
@@ -770,6 +795,17 @@ fn replay_log(server: &Server) -> State {
                     .unwrap_or_else(|| Folder::empty(*folder_id));
                 folders.insert(*folder_id, folder.apply(change, op.hlc));
             }
+            OpTarget::Occurrence {
+                task_id,
+                date,
+                change,
+            } => {
+                let key = (*task_id, *date);
+                let occurrence = occurrences
+                    .remove(&key)
+                    .unwrap_or_else(|| Occurrence::empty(*task_id, *date));
+                occurrences.insert(key, occurrence.apply(change, op.hlc));
+            }
         }
     }
     (
@@ -777,6 +813,7 @@ fn replay_log(server: &Server) -> State {
         entries.into_values().collect(),
         tags.into_values().collect(),
         folders.into_values().collect(),
+        occurrences.into_values().collect(),
     )
 }
 

@@ -47,7 +47,7 @@ impl<C: Clock, G: IdGen> Replica<C, G> {
     }
 
     /// The task `id`, editable and repeating.
-    fn repeating(&self, id: TaskId) -> Result<&Task, CommandError> {
+    pub(super) fn repeating(&self, id: TaskId) -> Result<&Task, CommandError> {
         self.ensure_editable(id)?;
         let task = &self.tasks[&id];
         if task.recurrence().is_none() {

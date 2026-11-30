@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc b604bef3e38d1a0214bfdb510e1b5a3abafd289ae985ddc82895163ae48aedef # shrinks to hlc = Hlc { wall_ms: 0, counter: 0, device: DeviceId(0) }, tasks = [], time_entries = [], tags = [], folders = [], occurrences = [Occurrence { task_id: TaskId(0), date: Date { year: 1, month: 1, day: 1 }, resolution: None }], pending = [], log_id = None, last_seq = None

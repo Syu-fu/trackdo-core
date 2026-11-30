@@ -6,6 +6,7 @@
 
 mod folder_commands;
 mod healing;
+mod occurrences;
 mod recurrence_commands;
 mod recurrence_pause;
 mod republish;
@@ -19,13 +20,17 @@ mod time_queries;
 
 use std::collections::BTreeMap;
 
+pub use occurrences::OccurrenceCounts;
+
 use thiserror::Error;
 
+use crate::date::Date;
 use crate::env::{Clock, IdGen};
 use crate::folder::{Folder, FolderId, FolderNameError};
 use crate::hierarchy::Hierarchy;
 use crate::hlc::{DeviceId, Hlc, HlcError};
 use crate::note::NoteError;
+use crate::occurrence::Occurrence;
 use crate::op::{LogId, Op, OpId, OpTarget, Seq};
 use crate::recurrence::RecurrenceError;
 use crate::rrule::RRuleError;
@@ -111,6 +116,7 @@ pub struct ReplicaState {
     pub time_entries: Vec<TimeEntry>,
     pub tags: Vec<Tag>,
     pub folders: Vec<Folder>,
+    pub occurrences: Vec<Occurrence>,
     pub pending: Vec<Op>,
     pub log_id: Option<LogId>,
     pub last_seq: Option<Seq>,
@@ -125,6 +131,7 @@ pub struct Snapshot {
     pub time_entries: Vec<TimeEntry>,
     pub tags: Vec<Tag>,
     pub folders: Vec<Folder>,
+    pub occurrences: Vec<Occurrence>,
     pub seq: Option<Seq>,
 }
 
@@ -136,6 +143,7 @@ pub struct Replica<C, G> {
     entries: BTreeMap<TimeEntryId, TimeEntry>,
     tags: BTreeMap<TagId, Tag>,
     folders: BTreeMap<FolderId, Folder>,
+    occurrences: BTreeMap<(TaskId, Date), Occurrence>,
     pending: Vec<Op>,
     log_id: Option<LogId>,
     last_seq: Option<Seq>,
@@ -151,6 +159,7 @@ impl<C: Clock, G: IdGen> Replica<C, G> {
             entries: BTreeMap::new(),
             tags: BTreeMap::new(),
             folders: BTreeMap::new(),
+            occurrences: BTreeMap::new(),
             pending: Vec::new(),
             log_id: None,
             last_seq: None,
@@ -167,6 +176,7 @@ impl<C: Clock, G: IdGen> Replica<C, G> {
             entries: merge_by_id(state.time_entries, TimeEntry::id, TimeEntry::merge),
             tags: merge_by_id(state.tags, Tag::id, Tag::merge),
             folders: merge_by_id(state.folders, Folder::id, Folder::merge),
+            occurrences: merge_by_id(state.occurrences, Occurrence::key, Occurrence::merge),
             pending: state.pending,
             log_id: state.log_id,
             last_seq: state.last_seq,
@@ -180,6 +190,7 @@ impl<C: Clock, G: IdGen> Replica<C, G> {
             time_entries: self.entries.values().cloned().collect(),
             tags: self.tags.values().cloned().collect(),
             folders: self.folders.values().cloned().collect(),
+            occurrences: self.occurrences.values().cloned().collect(),
             pending: self.pending.clone(),
             log_id: self.log_id,
             last_seq: self.last_seq,
@@ -297,10 +308,15 @@ impl<C: Clock, G: IdGen> Replica<C, G> {
             .filter_map(TimeEntry::newest_hlc);
         let tag_hlcs = snapshot.tags.iter().filter_map(Tag::newest_hlc);
         let folder_hlcs = snapshot.folders.iter().filter_map(Folder::newest_hlc);
+        let occurrence_hlcs = snapshot
+            .occurrences
+            .iter()
+            .filter_map(Occurrence::newest_hlc);
         let newest = task_hlcs
             .chain(entry_hlcs)
             .chain(tag_hlcs)
             .chain(folder_hlcs)
+            .chain(occurrence_hlcs)
             .max();
         let hlc = match newest {
             Some(newest) => self.hlc.receive(&newest, self.clock.now_millis())?,
@@ -324,6 +340,11 @@ impl<C: Clock, G: IdGen> Replica<C, G> {
         for folder in &snapshot.folders {
             let merged = self.folder_or_empty(folder.id()).merge(folder);
             self.folders.insert(folder.id(), merged);
+        }
+        for occurrence in &snapshot.occurrences {
+            let (task_id, date) = occurrence.key();
+            let merged = self.occurrence_or_empty(task_id, date).merge(occurrence);
+            self.occurrences.insert(occurrence.key(), merged);
         }
         self.hlc = hlc;
         if self.log_id == Some(snapshot.log_id) {
@@ -360,6 +381,13 @@ impl<C: Clock, G: IdGen> Replica<C, G> {
             .get(&id)
             .cloned()
             .unwrap_or_else(|| Folder::empty(id))
+    }
+
+    fn occurrence_or_empty(&self, task_id: TaskId, date: Date) -> Occurrence {
+        self.occurrences
+            .get(&(task_id, date))
+            .cloned()
+            .unwrap_or_else(|| Occurrence::empty(task_id, date))
     }
 
     fn entry_or_empty(&self, id: TimeEntryId, task_id: TaskId) -> TimeEntry {
@@ -415,6 +443,14 @@ impl<C: Clock, G: IdGen> Replica<C, G> {
                 let updated = self.folder_or_empty(*folder_id).apply(change, hlc);
                 self.folders.insert(*folder_id, updated);
             }
+            OpTarget::Occurrence {
+                task_id,
+                date,
+                change,
+            } => {
+                let updated = self.occurrence_or_empty(*task_id, *date).apply(change, hlc);
+                self.occurrences.insert((*task_id, *date), updated);
+            }
         }
     }
 
@@ -468,7 +504,9 @@ fn merge_by_id<K: Ord, V>(
 mod tests {
     use super::test_support::*;
     use super::*;
+    use crate::date::Date;
     use crate::folder::{FolderChange, FolderName};
+    use crate::occurrence::{OccurrenceChange, Outcome, Resolution};
     use crate::task::TaskStatus;
     use crate::time_entry::TimeEntryChange;
 
@@ -615,6 +653,7 @@ mod tests {
             time_entries: Vec::new(),
             tags: Vec::new(),
             folders: Vec::new(),
+            occurrences: Vec::new(),
             seq,
         }
     }
@@ -642,6 +681,7 @@ mod tests {
             ],
             tags: Vec::new(),
             folders: Vec::new(),
+            occurrences: Vec::new(),
             seq: Some(Seq(10)),
         };
 
@@ -675,6 +715,7 @@ mod tests {
             )],
             tags: Vec::new(),
             folders: Vec::new(),
+            occurrences: Vec::new(),
             seq: Some(Seq(10)),
         };
 
@@ -708,6 +749,7 @@ mod tests {
             ],
             tags: Vec::new(),
             folders: Vec::new(),
+            occurrences: Vec::new(),
             seq: Some(Seq(1)),
         };
         replica.apply_snapshot(&snapshot).unwrap();
@@ -751,6 +793,43 @@ mod tests {
         assert!(replica.pending_ops().last().unwrap().hlc > Hlc::new(NOW + 50, 0, OTHER));
         let state = replica.state();
         assert_eq!(state.folders, vec![replica.folder(folder).unwrap().clone()]);
+        let restored = Replica::restore(state.clone(), FixedClock(NOW), SequentialIds(1_000));
+        assert_eq!(restored.state(), state);
+    }
+
+    #[test]
+    fn apply_remote_writes_occurrences_and_snapshots_merge_them() {
+        let mut replica = replica();
+        let task = TaskId(500);
+        let date = Date::new(2026, 11, 2).unwrap();
+        let done = |at| {
+            OccurrenceChange::Resolution(Resolution {
+                outcome: Outcome::Done,
+                at: Timestamp(at),
+            })
+        };
+        let skipped = OccurrenceChange::Resolution(Resolution {
+            outcome: Outcome::Skipped,
+            at: Timestamp(NOW),
+        });
+        let remote = Op::occurrence(OpId(1), task, date, Hlc::new(NOW, 0, OTHER), done(NOW));
+        replica.apply_remote(&remote, Seq(1)).unwrap();
+        let newer = Occurrence::empty(task, date).apply(&skipped, Hlc::new(NOW + 50, 0, OTHER));
+
+        replica
+            .apply_snapshot(&Snapshot {
+                occurrences: vec![newer],
+                ..tasks_only(vec![], Some(Seq(2)))
+            })
+            .unwrap();
+
+        let merged = replica.occurrence(task, date).unwrap().clone();
+        assert_eq!(merged.outcome(), Some(Outcome::Skipped));
+        assert_eq!(replica.occurrences().count(), 1);
+        assert!(replica.create("a").unwrap() > TaskId(0));
+        assert!(replica.pending_ops().last().unwrap().hlc > Hlc::new(NOW + 50, 0, OTHER));
+        let state = replica.state();
+        assert_eq!(state.occurrences, vec![merged]);
         let restored = Replica::restore(state.clone(), FixedClock(NOW), SequentialIds(1_000));
         assert_eq!(restored.state(), state);
     }
@@ -915,6 +994,7 @@ mod tests {
             )],
             tags: Vec::new(),
             folders: Vec::new(),
+            occurrences: Vec::new(),
             seq: Some(Seq(1)),
         };
 

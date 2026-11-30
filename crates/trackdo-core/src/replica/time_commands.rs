@@ -191,7 +191,10 @@ mod tests {
                 OpTarget::TimeEntry {
                     entry_id, change, ..
                 } => Some((*entry_id, change.clone())),
-                OpTarget::Task { .. } | OpTarget::Tag { .. } | OpTarget::Folder { .. } => None,
+                OpTarget::Task { .. }
+                | OpTarget::Tag { .. }
+                | OpTarget::Folder { .. }
+                | OpTarget::Occurrence { .. } => None,
             })
             .collect()
     }
@@ -237,7 +240,7 @@ mod tests {
 
         assert!(replica.pending_ops().iter().all(|op| match op.target {
             OpTarget::Task { task_id, .. } | OpTarget::TimeEntry { task_id, .. } => task_id == task,
-            OpTarget::Tag { .. } | OpTarget::Folder { .. } => false,
+            OpTarget::Tag { .. } | OpTarget::Folder { .. } | OpTarget::Occurrence { .. } => false,
         }));
     }
 

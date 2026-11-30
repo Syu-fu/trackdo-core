@@ -79,7 +79,10 @@ pub(super) fn changes(replica: &TestReplica) -> Vec<TaskChange> {
         .iter()
         .filter_map(|op| match &op.target {
             OpTarget::Task { change, .. } => Some(change.clone()),
-            OpTarget::TimeEntry { .. } | OpTarget::Tag { .. } | OpTarget::Folder { .. } => None,
+            OpTarget::TimeEntry { .. }
+            | OpTarget::Tag { .. }
+            | OpTarget::Folder { .. }
+            | OpTarget::Occurrence { .. } => None,
         })
         .collect()
 }

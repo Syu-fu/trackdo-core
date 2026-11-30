@@ -5,6 +5,7 @@ use crate::date::Date;
 use crate::env::{Clock, IdGen};
 use crate::estimate::Estimate;
 use crate::note::Note;
+use crate::occurrence::Outcome;
 use crate::op::OpTarget;
 use crate::task::{TaskChange, TaskId, TaskPriority, TaskStatus};
 use crate::time_entry::Timestamp;
@@ -39,7 +40,7 @@ impl<C: Clock, G: IdGen> Replica<C, G> {
             return Err(CommandError::Paused(id));
         }
         let stops = self.stop_running(self.now(), |entry| entry.task_id() == id);
-        let completion = self.completion(id);
+        let completion = self.completion(id, Outcome::Done);
         self.emit(stops.into_iter().chain(completion).collect())
     }
 

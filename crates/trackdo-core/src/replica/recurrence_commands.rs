@@ -2,6 +2,7 @@
 
 use super::{CommandError, Replica};
 use crate::env::{Clock, IdGen};
+use crate::occurrence::{OccurrenceChange, Outcome, Resolution};
 use crate::op::OpTarget;
 use crate::recurrence::{Recurrence, RecurrenceBasis};
 use crate::rrule::RRule;
@@ -31,23 +32,36 @@ impl<C: Clock, G: IdGen> Replica<C, G> {
         self.emit_task(id, changes)
     }
 
-    /// The writes completing `id` makes, apart from stopping its timer.
+    /// The writes completing or skipping `id` makes, apart from stopping its
+    /// timer.
     ///
-    /// A repeating task becomes due on its next occurrence and stays to do,
-    /// unscheduled, and the completed tasks below it are reopened, so a
-    /// checklist under it starts over. The next occurrence begins now, so
-    /// time spent on it is counted apart from the earlier ones. Once the rule has ended, the task is
-    /// completed like any other.
-    pub(super) fn completion(&self, id: TaskId) -> Vec<OpTarget> {
+    /// A repeating task records `outcome` for the occurrence it is due on,
+    /// or today's when it has no due date. It becomes due on its next
+    /// occurrence and stays to do, unscheduled, and the completed tasks below
+    /// it are reopened, so a checklist under it starts over. The next
+    /// occurrence begins now, so time spent on it is counted apart from the
+    /// earlier ones. Once the rule has ended, the task is completed like any
+    /// other.
+    pub(super) fn completion(&self, id: TaskId, outcome: Outcome) -> Vec<OpTarget> {
         let task = &self.tasks[&id];
+        let today = self.clock.today();
+        let record = task.recurrence().map(|_| OpTarget::Occurrence {
+            task_id: id,
+            date: task.due().unwrap_or(today),
+            change: OccurrenceChange::Resolution(Resolution {
+                outcome,
+                at: self.now(),
+            }),
+        });
         let next = task
             .recurrence()
-            .and_then(|recurrence| recurrence.next_due(task.due(), self.clock.today()));
+            .and_then(|recurrence| recurrence.next_due(task.due(), today));
         let Some(next) = next else {
-            return vec![OpTarget::Task {
+            let done = OpTarget::Task {
                 task_id: id,
                 change: TaskChange::Status(TaskStatus::Done),
-            }];
+            };
+            return record.into_iter().chain([done]).collect();
         };
         let mut changes = vec![
             TaskChange::Due(Some(next)),
@@ -70,7 +84,7 @@ impl<C: Clock, G: IdGen> Replica<C, G> {
                 task_id,
                 change: TaskChange::Status(TaskStatus::Todo),
             });
-        own.chain(reopened).collect()
+        record.into_iter().chain(own).chain(reopened).collect()
     }
 
     /// Tasks below `id` that are done and not deleted, depth first.
@@ -223,7 +237,10 @@ mod tests {
             .iter()
             .filter_map(|op| match &op.target {
                 OpTarget::Task { task_id, change } => Some((*task_id, change.clone())),
-                OpTarget::TimeEntry { .. } | OpTarget::Tag { .. } | OpTarget::Folder { .. } => None,
+                OpTarget::TimeEntry { .. }
+                | OpTarget::Tag { .. }
+                | OpTarget::Folder { .. }
+                | OpTarget::Occurrence { .. } => None,
             })
             .collect()
     }

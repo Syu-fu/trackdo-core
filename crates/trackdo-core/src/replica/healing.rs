@@ -193,6 +193,7 @@ mod tests {
                 time_entries: Vec::new(),
                 tags: Vec::new(),
                 folders: Vec::new(),
+                occurrences: Vec::new(),
                 seq: Some(Seq(5)),
             })
             .unwrap();

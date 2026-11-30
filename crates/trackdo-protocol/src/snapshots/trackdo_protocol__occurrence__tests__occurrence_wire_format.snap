@@ -1,0 +1,19 @@
+---
+source: crates/trackdo-protocol/src/occurrence.rs
+expression: "OccurrenceDto::from(&skipped_occurrence())"
+---
+{
+  "task_id": "01928f3a-0000-7000-8000-000000000001",
+  "date": "2026-11-02",
+  "resolution": {
+    "value": {
+      "outcome": "skipped",
+      "at": 1730000000000
+    },
+    "hlc": {
+      "wall_ms": 1730000000000,
+      "counter": 0,
+      "device": "01928f39-ffff-7abc-9def-0123456789ab"
+    }
+  }
+}

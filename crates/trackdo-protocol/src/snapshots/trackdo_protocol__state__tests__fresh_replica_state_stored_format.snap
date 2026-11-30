@@ -1,6 +1,6 @@
 ---
 source: crates/trackdo-protocol/src/state.rs
-expression: "ReplicaStateDto::from(&ReplicaState\n{\n    hlc: Hlc::zero(DEVICE), tasks: Vec::new(), time_entries: Vec::new(), tags:\n    Vec::new(), folders: Vec::new(), pending: Vec::new(), log_id: None,\n    last_seq: None,\n})"
+expression: "ReplicaStateDto::from(&ReplicaState\n{\n    hlc: Hlc::zero(DEVICE), tasks: Vec::new(), time_entries: Vec::new(), tags:\n    Vec::new(), folders: Vec::new(), occurrences: Vec::new(), pending:\n    Vec::new(), log_id: None, last_seq: None,\n})"
 ---
 {
   "hlc": {
@@ -12,6 +12,7 @@ expression: "ReplicaStateDto::from(&ReplicaState\n{\n    hlc: Hlc::zero(DEVICE),
   "time_entries": [],
   "tags": [],
   "folders": [],
+  "occurrences": [],
   "pending": [],
   "log_id": null,
   "last_seq": null

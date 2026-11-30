@@ -8,6 +8,7 @@ use uuid::Uuid;
 use trackdo_core::estimate::Estimate;
 use trackdo_core::folder::{Folder, FolderId};
 use trackdo_core::lww::Lww;
+use trackdo_core::occurrence::Occurrence;
 use trackdo_core::op::{LogId, Seq};
 use trackdo_core::recurrence::Recurrence;
 use trackdo_core::replica::Snapshot;
@@ -18,12 +19,13 @@ use trackdo_core::time_entry::{TimeEntry, TimeEntryId, Timestamp};
 use crate::date::{decode_date, encode_date};
 use crate::error::{ProtocolError, decode_note, decode_title};
 use crate::folder::FolderDto;
+use crate::occurrence::OccurrenceDto;
 use crate::op::{HlcDto, TaskPriorityDto, TaskStatusDto};
 use crate::recurrence::RecurrenceDto;
 use crate::tag::TagDto;
 
-/// All tasks, time entries, tags and folders of the log `log_id` as of
-/// `seq`. `seq` is `null` when the log is still empty.
+/// All tasks, time entries, tags, folders and occurrences of the log
+/// `log_id` as of `seq`. `seq` is `null` when the log is still empty.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SnapshotDto {
     pub log_id: Uuid,
@@ -32,6 +34,7 @@ pub struct SnapshotDto {
     pub time_entries: Vec<TimeEntryDto>,
     pub tags: Vec<TagDto>,
     pub folders: Vec<FolderDto>,
+    pub occurrences: Vec<OccurrenceDto>,
 }
 
 /// A task with every field's register, so receivers can merge it exactly.
@@ -116,6 +119,11 @@ impl From<&Snapshot> for SnapshotDto {
                 .collect(),
             tags: snapshot.tags.iter().map(TagDto::from).collect(),
             folders: snapshot.folders.iter().map(FolderDto::from).collect(),
+            occurrences: snapshot
+                .occurrences
+                .iter()
+                .map(OccurrenceDto::from)
+                .collect(),
         }
     }
 }
@@ -143,6 +151,11 @@ impl TryFrom<SnapshotDto> for Snapshot {
                 .folders
                 .into_iter()
                 .map(Folder::try_from)
+                .collect::<Result<_, _>>()?,
+            occurrences: dto
+                .occurrences
+                .into_iter()
+                .map(Occurrence::try_from)
                 .collect::<Result<_, _>>()?,
             seq: dto.seq.map(Seq),
         })
@@ -456,6 +469,7 @@ pub(crate) mod tests {
             time_entries: vec![stopped_entry(), running_entry()],
             tags: vec![crate::tag::tests::work_tag()],
             folders: vec![crate::folder::tests::work_folder()],
+            occurrences: vec![crate::occurrence::tests::skipped_occurrence()],
             seq: Some(Seq(42)),
         }));
     }
@@ -468,6 +482,7 @@ pub(crate) mod tests {
             time_entries: Vec::new(),
             tags: Vec::new(),
             folders: Vec::new(),
+            occurrences: Vec::new(),
             seq: None,
         }));
     }
@@ -482,6 +497,7 @@ pub(crate) mod tests {
             time_entries: vec![running_entry(), unknown_stop],
             tags: Vec::new(),
             folders: Vec::new(),
+            occurrences: Vec::new(),
             seq: None,
         };
         let json = serde_json::to_value(SnapshotDto::from(&snapshot)).unwrap();
@@ -509,6 +525,16 @@ pub(crate) mod tests {
     fn rejects_snapshot_without_tags() {
         let json = serde_json::json!({
             "log_id": LOG_UUID, "seq": null, "tasks": [], "time_entries": [],
+        });
+
+        assert!(serde_json::from_value::<SnapshotDto>(json).is_err());
+    }
+
+    #[test]
+    fn rejects_snapshot_without_occurrences() {
+        let json = serde_json::json!({
+            "log_id": LOG_UUID, "seq": null, "tasks": [], "time_entries": [],
+            "tags": [], "folders": [],
         });
 
         assert!(serde_json::from_value::<SnapshotDto>(json).is_err());
@@ -661,10 +687,16 @@ pub(crate) mod tests {
             time_entries in prop::collection::vec(any_entry(), 0..5),
             tags in prop::collection::vec(crate::tag::tests::any_tag(), 0..5),
             folders in prop::collection::vec(crate::folder::tests::any_folder(), 0..5),
+            occurrences in prop::collection::vec(
+                crate::occurrence::tests::any_occurrence(),
+                0..5,
+            ),
             log_id in any::<u128>().prop_map(LogId),
             seq in prop::option::of(any::<u64>().prop_map(Seq)),
         ) {
-            let snapshot = Snapshot { log_id, tasks, time_entries, tags, folders, seq };
+            let snapshot = Snapshot {
+                log_id, tasks, time_entries, tags, folders, occurrences, seq,
+            };
             let json = serde_json::to_string(&SnapshotDto::from(&snapshot)).unwrap();
             let dto: SnapshotDto = serde_json::from_str(&json).unwrap();
 

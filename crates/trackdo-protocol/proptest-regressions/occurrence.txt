@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 181b7d1aa862065a7b6a809cf69f97c2a01eeb90e7a1a468db366dac135adcee # shrinks to occurrence = Occurrence { task_id: TaskId(0), date: Date { year: 1, month: 1, day: 1 }, resolution: None }
+cc 51a5d84c3e0c8273a6a3a6b2a58b526698dbc1ffae4fbff750bd6ffd99451f06 # shrinks to op = Op { op_id: OpId(0), hlc: Hlc { wall_ms: 0, counter: 0, device: DeviceId(0) }, target: Occurrence { task_id: TaskId(0), date: Date { year: 1, month: 1, day: 1 }, change: Resolution(Resolution { outcome: Skipped, at: Timestamp(0) }) } }

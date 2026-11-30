@@ -6,6 +6,7 @@ use uuid::Uuid;
 use trackdo_core::estimate::Estimate;
 use trackdo_core::folder::{FolderChange, FolderId};
 use trackdo_core::hlc::{DeviceId, Hlc};
+use trackdo_core::occurrence::OccurrenceChange;
 use trackdo_core::op::{Op, OpId, OpTarget};
 use trackdo_core::recurrence::Recurrence;
 use trackdo_core::tag::{TagChange, TagId};
@@ -15,6 +16,7 @@ use trackdo_core::time_entry::{TimeEntryChange, TimeEntryId, Timestamp};
 use crate::date::{decode_date, encode_date};
 use crate::error::{ProtocolError, decode_note, decode_title};
 use crate::folder::FolderChangeDto;
+use crate::occurrence::OccurrenceChangeDto;
 use crate::recurrence::RecurrenceDto;
 use crate::tag::TagChangeDto;
 
@@ -44,6 +46,12 @@ pub enum OpTargetDto {
     Folder {
         folder_id: Uuid,
         change: FolderChangeDto,
+    },
+    /// `date` is the `YYYY-MM-DD` the occurrence was due on.
+    Occurrence {
+        task_id: Uuid,
+        date: String,
+        change: OccurrenceChangeDto,
     },
 }
 
@@ -158,6 +166,15 @@ impl From<&OpTarget> for OpTargetDto {
                 folder_id: Uuid::from_u128(folder_id.0),
                 change: FolderChangeDto::from(change),
             },
+            OpTarget::Occurrence {
+                task_id,
+                date,
+                change,
+            } => Self::Occurrence {
+                task_id: Uuid::from_u128(task_id.0),
+                date: encode_date(*date),
+                change: OccurrenceChangeDto::from(change),
+            },
         }
     }
 }
@@ -187,6 +204,15 @@ impl TryFrom<OpTargetDto> for OpTarget {
             OpTargetDto::Folder { folder_id, change } => Ok(Self::Folder {
                 folder_id: FolderId(folder_id.as_u128()),
                 change: FolderChange::try_from(change)?,
+            }),
+            OpTargetDto::Occurrence {
+                task_id,
+                date,
+                change,
+            } => Ok(Self::Occurrence {
+                task_id: TaskId(task_id.as_u128()),
+                date: decode_date(&date)?,
+                change: OccurrenceChange::from(change),
             }),
         }
     }

@@ -1,7 +1,9 @@
 //! Operations: the unit of replication between replicas.
 
+use crate::date::Date;
 use crate::folder::{FolderChange, FolderId};
 use crate::hlc::Hlc;
+use crate::occurrence::OccurrenceChange;
 use crate::tag::{TagChange, TagId};
 use crate::task::{TaskChange, TaskId};
 use crate::time_entry::{TimeEntryChange, TimeEntryId};
@@ -49,6 +51,12 @@ pub enum OpTarget {
         folder_id: FolderId,
         change: FolderChange,
     },
+    /// An occurrence is identified by its task and the date it was due.
+    Occurrence {
+        task_id: TaskId,
+        date: Date,
+        change: OccurrenceChange,
+    },
 }
 
 impl Op {
@@ -73,6 +81,24 @@ impl Op {
             op_id,
             hlc,
             target: OpTarget::Folder { folder_id, change },
+        }
+    }
+
+    pub const fn occurrence(
+        op_id: OpId,
+        task_id: TaskId,
+        date: Date,
+        hlc: Hlc,
+        change: OccurrenceChange,
+    ) -> Self {
+        Self {
+            op_id,
+            hlc,
+            target: OpTarget::Occurrence {
+                task_id,
+                date,
+                change,
+            },
         }
     }
 
