@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-11-29
+
+### Added
+
+- Pausing repeating tasks with `Replica::pause_recurrence` and resuming them
+  with `resume_recurrence`. A paused task, told by `Task::is_paused`, loses
+  its due date and schedule and cannot be completed
+  (`CommandError::Paused`). Resuming starts a new occurrence: the task
+  becomes due on the date it would next be due if done today, skipping the
+  occurrences missed while paused. Changing the rule of a paused task keeps
+  it paused; stopping it repeating unpauses it.
+- Folders, created with `Replica::create_folder` and edited with
+  `rename_folder`, `set_folder_color`, `move_folder` and `delete_folder`. A
+  `Folder` has a name, a color from the tag palette and a `Position`, and
+  its id derives from its name as a tag's does. `folders_in_order` lists the
+  folders that are not deleted by position.
+- Filing tasks in folders with `Replica::set_folder`. Only top-level tasks
+  are filed (`CommandError::NotTopLevel`); the tasks below them follow.
+  `folder_of` and `tasks_in_folder` give the folder each task is listed in.
+  Tasks of a deleted folder are listed in no folder until it is restored.
+- `Position`, a fractional index, so an item of a list is moved by writing
+  only its own position.
+- Stored states written by earlier versions, which lack folders, paused
+  flags and task folders, still load.
+
+### Changed
+
+- **Breaking:** `TaskChange` has the `Paused` and `Folder` variants,
+  `TaskRegisters` the `paused` and `folder` fields, `OpTarget` the `Folder`
+  variant, and `Snapshot` and `ReplicaState` a `folders` field.
+- **Breaking:** `IdGen` requires `folder_id`, for a folder whose
+  name-derived id is taken.
+- **Breaking:** `PROTOCOL_VERSION` is 8. Operations may now pause tasks,
+  file them in folders and write folders, and snapshots carry `folders`.
+
 ## [0.7.0] - 2026-11-24
 
 ### Added
@@ -226,7 +261,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - JSON wire format for operations and snapshots, with validation on decode.
   - `PROTOCOL_VERSION` = 1.
 
-[Unreleased]: https://github.com/Syu-fu/trackdo-core/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/Syu-fu/trackdo-core/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/Syu-fu/trackdo-core/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/Syu-fu/trackdo-core/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/Syu-fu/trackdo-core/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/Syu-fu/trackdo-core/compare/v0.4.0...v0.5.0
