@@ -12,6 +12,7 @@ use proptest::prelude::*;
 use trackdo_core::date::Date;
 use trackdo_core::env::{Clock, IdGen};
 use trackdo_core::estimate::Estimate;
+use trackdo_core::folder::{Folder, FolderId};
 use trackdo_core::hlc::{DeviceId, Hlc};
 use trackdo_core::lww::Lww;
 use trackdo_core::op::{LogId, Op, OpId, OpTarget, Seq};
@@ -20,6 +21,9 @@ use trackdo_core::replica::{CommandError, Replica, Snapshot};
 use trackdo_core::tag::{Tag, TagColor, TagId};
 use trackdo_core::task::{Task, TaskId, TaskPriority};
 use trackdo_core::time_entry::{TimeEntry, TimeEntryId, Timestamp};
+
+/// Everything replicas must agree on.
+type State = (Vec<Task>, Vec<TimeEntry>, Vec<Tag>, Vec<Folder>);
 
 const REPLICAS: usize = 3;
 /// Rounds of sending and receiving after which healing must have settled.
@@ -65,6 +69,10 @@ impl IdGen for DeviceIds {
         TagId(self.fresh())
     }
 
+    fn folder_id(&mut self) -> FolderId {
+        FolderId(self.fresh())
+    }
+
     fn op_id(&mut self) -> OpId {
         OpId(self.fresh())
     }
@@ -106,13 +114,14 @@ impl Server {
     }
 
     fn snapshot(&self) -> Snapshot {
-        let (tasks, time_entries, tags) = replay_log(self);
+        let (tasks, time_entries, tags, folders) = replay_log(self);
         let seq = (!self.log.is_empty()).then_some(Seq(self.log.len() as u64));
         Snapshot {
             log_id: self.log_id,
             tasks,
             time_entries,
             tags,
+            folders,
             seq,
         }
     }
@@ -175,7 +184,12 @@ impl Node {
         let task_hlcs = snapshot.tasks.iter().flat_map(task_hlcs);
         let entry_hlcs = snapshot.time_entries.iter().flat_map(entry_hlcs);
         let tag_hlcs = snapshot.tags.iter().flat_map(tag_hlcs);
-        let observed: Vec<Hlc> = task_hlcs.chain(entry_hlcs).chain(tag_hlcs).collect();
+        let folder_hlcs = snapshot.folders.iter().flat_map(folder_hlcs);
+        let observed: Vec<Hlc> = task_hlcs
+            .chain(entry_hlcs)
+            .chain(tag_hlcs)
+            .chain(folder_hlcs)
+            .collect();
         self.emitting(
             |replica| replica.apply_snapshot(&snapshot).unwrap(),
             observed,
@@ -188,6 +202,10 @@ impl Node {
 
     fn pick_tag(&self, index: usize) -> Option<TagId> {
         pick(self.replica.tags().map(Tag::id), index)
+    }
+
+    fn pick_folder(&self, index: usize) -> Option<FolderId> {
+        pick(self.replica.folders().map(Folder::id), index)
     }
 
     fn pick_entry(&self, index: usize) -> Option<TimeEntryId> {
@@ -284,18 +302,20 @@ impl Node {
         let tasks = self.replica.tasks().flat_map(task_hlcs);
         let entries = self.replica.time_entries().flat_map(entry_hlcs);
         let tags = self.replica.tags().flat_map(tag_hlcs);
-        tasks.chain(entries).chain(tags)
+        let folders = self.replica.folders().flat_map(folder_hlcs);
+        tasks.chain(entries).chain(tags).chain(folders)
     }
 
     fn observe(&mut self, hlc: Hlc) {
         self.max_seen = self.max_seen.max(Some(hlc));
     }
 
-    fn snapshot(&self) -> (Vec<Task>, Vec<TimeEntry>, Vec<Tag>) {
+    fn snapshot(&self) -> State {
         (
             self.replica.tasks().cloned().collect(),
             self.replica.time_entries().cloned().collect(),
             self.replica.tags().cloned().collect(),
+            self.replica.folders().cloned().collect(),
         )
     }
 
@@ -377,6 +397,14 @@ enum Edit {
     DeleteEntry(usize),
     /// Two instants before now; the earlier one becomes the start.
     AddEntry(usize, u64, u64),
+    CreateFolder(String),
+    RenameFolder(usize, String),
+    DeleteFolder(usize),
+    SetFolderColor(usize, Option<TagColor>),
+    /// The second index picks the folder to move after; `None` moves it first.
+    MoveFolder(usize, Option<usize>),
+    /// Task index and folder index; `None` takes the task out of any folder.
+    FileTask(usize, Option<usize>),
     CreateTag(String),
     RenameTag(usize, String),
     DeleteTag(usize),
@@ -447,6 +475,13 @@ fn edit() -> impl Strategy<Value = Edit> {
             .prop_map(|(i, start, stop)| Edit::SetTimes(i, start, stop)),
         1 => i().prop_map(Edit::DeleteEntry),
         1 => (i(), ago(), ago()).prop_map(|(i, a, b)| Edit::AddEntry(i, a, b)),
+        1 => tag_name().prop_map(Edit::CreateFolder),
+        1 => (i(), tag_name()).prop_map(|(i, name)| Edit::RenameFolder(i, name)),
+        1 => i().prop_map(Edit::DeleteFolder),
+        1 => (i(), prop::option::of(prop::sample::select(TagColor::ALL.to_vec())))
+            .prop_map(|(i, color)| Edit::SetFolderColor(i, color)),
+        2 => (i(), prop::option::of(i())).prop_map(|(i, after)| Edit::MoveFolder(i, after)),
+        2 => (i(), prop::option::of(i())).prop_map(|(t, f)| Edit::FileTask(t, f)),
         1 => tag_name().prop_map(Edit::CreateTag),
         1 => (i(), tag_name()).prop_map(|(i, name)| Edit::RenameTag(i, name)),
         1 => i().prop_map(Edit::DeleteTag),
@@ -474,8 +509,23 @@ fn run_edit(node: &mut Node, edit: &Edit) {
     let task = node.pick_task(edit_index(edit));
     let entry = node.pick_entry(edit_index(edit));
     let tag = node.pick_tag(edit_index(edit));
+    let folder = node.pick_folder(edit_index(edit));
     let result = match edit {
         Edit::Create(title) => node.emitting(|r| r.create(title).map(drop), []),
+        Edit::CreateFolder(name) => node.emitting(|r| r.create_folder(name).map(drop), []),
+        Edit::RenameFolder(_, name) => on(node, folder, |r, id| r.rename_folder(id, name)),
+        Edit::DeleteFolder(_) => on(node, folder, Replica::delete_folder),
+        Edit::SetFolderColor(_, color) => on(node, folder, |r, id| r.set_folder_color(id, *color)),
+        Edit::MoveFolder(_, after) => match after.map(|index| node.pick_folder(index)) {
+            Some(None) => Ok(()),
+            Some(Some(after)) => on(node, folder, |r, id| r.move_folder(id, Some(after))),
+            None => on(node, folder, |r, id| r.move_folder(id, None)),
+        },
+        Edit::FileTask(_, into) => match into.map(|index| node.pick_folder(index)) {
+            Some(None) => Ok(()),
+            Some(Some(into)) => on(node, task, |r, id| r.set_folder(id, Some(into))),
+            None => on(node, task, |r, id| r.set_folder(id, None)),
+        },
         Edit::CreateTag(name) => node.emitting(|r| r.create_tag(name).map(drop), []),
         Edit::RenameTag(_, name) => on(node, tag, |r, id| r.rename_tag(id, name)),
         Edit::DeleteTag(_) => on(node, tag, Replica::delete_tag),
@@ -537,7 +587,10 @@ fn run_edit(node: &mut Node, edit: &Edit) {
             | CommandError::TagDeleted(_)
             | CommandError::TagNameTaken(_)
             | CommandError::NotRepeating(_)
-            | CommandError::Paused(_),
+            | CommandError::Paused(_)
+            | CommandError::FolderDeleted(_)
+            | CommandError::FolderNameTaken(_)
+            | CommandError::NotTopLevel(_),
         ) => {}
         // An entry may arrive before its task does.
         Err(CommandError::NotFound(_))
@@ -551,7 +604,7 @@ fn run_edit(node: &mut Node, edit: &Edit) {
 
 fn edit_index(edit: &Edit) -> usize {
     match edit {
-        Edit::Create(_) | Edit::CreateTag(_) => 0,
+        Edit::Create(_) | Edit::CreateTag(_) | Edit::CreateFolder(_) => 0,
         Edit::Rename(i, _)
         | Edit::Complete(i)
         | Edit::Reopen(i)
@@ -572,7 +625,12 @@ fn edit_index(edit: &Edit) -> usize {
         | Edit::RenameTag(i, _)
         | Edit::DeleteTag(i)
         | Edit::SetTagColor(i, _)
-        | Edit::TagTask(i, ..) => *i,
+        | Edit::TagTask(i, ..)
+        | Edit::RenameFolder(i, _)
+        | Edit::DeleteFolder(i)
+        | Edit::SetFolderColor(i, _)
+        | Edit::MoveFolder(i, _)
+        | Edit::FileTask(i, _) => *i,
     }
 }
 
@@ -640,6 +698,7 @@ fn task_hlcs(task: &Task) -> impl Iterator<Item = Hlc> + '_ {
         task.registers().estimate.as_ref().map(Lww::hlc),
         task.registers().occurrence_start.as_ref().map(Lww::hlc),
         task.registers().paused.as_ref().map(Lww::hlc),
+        task.registers().folder.as_ref().map(Lww::hlc),
     ]
     .into_iter()
     .flatten()
@@ -666,11 +725,23 @@ fn tag_hlcs(tag: &Tag) -> impl Iterator<Item = Hlc> {
     .flatten()
 }
 
+fn folder_hlcs(folder: &Folder) -> impl Iterator<Item = Hlc> {
+    [
+        folder.registers().name.as_ref().map(Lww::hlc),
+        folder.registers().deleted.as_ref().map(Lww::hlc),
+        folder.registers().color.as_ref().map(Lww::hlc),
+        folder.registers().position.as_ref().map(Lww::hlc),
+    ]
+    .into_iter()
+    .flatten()
+}
+
 /// State obtained by applying the server log, in order, to nothing.
-fn replay_log(server: &Server) -> (Vec<Task>, Vec<TimeEntry>, Vec<Tag>) {
+fn replay_log(server: &Server) -> State {
     let mut tasks = BTreeMap::new();
     let mut entries = BTreeMap::new();
     let mut tags = BTreeMap::new();
+    let mut folders = BTreeMap::new();
     for op in &server.log {
         match &op.target {
             OpTarget::Task { task_id, change } => {
@@ -693,12 +764,19 @@ fn replay_log(server: &Server) -> (Vec<Task>, Vec<TimeEntry>, Vec<Tag>) {
                 let tag = tags.remove(tag_id).unwrap_or_else(|| Tag::empty(*tag_id));
                 tags.insert(*tag_id, tag.apply(change, op.hlc));
             }
+            OpTarget::Folder { folder_id, change } => {
+                let folder = folders
+                    .remove(folder_id)
+                    .unwrap_or_else(|| Folder::empty(*folder_id));
+                folders.insert(*folder_id, folder.apply(change, op.hlc));
+            }
         }
     }
     (
         tasks.into_values().collect(),
         entries.into_values().collect(),
         tags.into_values().collect(),
+        folders.into_values().collect(),
     )
 }
 

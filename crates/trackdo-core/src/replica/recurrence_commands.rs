@@ -223,7 +223,7 @@ mod tests {
             .iter()
             .filter_map(|op| match &op.target {
                 OpTarget::Task { task_id, change } => Some((*task_id, change.clone())),
-                OpTarget::TimeEntry { .. } | OpTarget::Tag { .. } => None,
+                OpTarget::TimeEntry { .. } | OpTarget::Tag { .. } | OpTarget::Folder { .. } => None,
             })
             .collect()
     }

@@ -1,6 +1,7 @@
 //! Environment capabilities injected by the host, keeping the core free of I/O.
 
 use crate::date::Date;
+use crate::folder::FolderId;
 use crate::op::OpId;
 use crate::tag::TagId;
 use crate::task::TaskId;
@@ -22,5 +23,8 @@ pub trait IdGen {
     /// For a tag whose name-derived id is taken; see
     /// [`TagId::for_name`].
     fn tag_id(&mut self) -> TagId;
+    /// For a folder whose name-derived id is taken; see
+    /// [`FolderId::for_name`].
+    fn folder_id(&mut self) -> FolderId;
     fn op_id(&mut self) -> OpId;
 }

@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use super::{Replica, Snapshot};
 use crate::env::{Clock, IdGen};
+use crate::folder::Folder;
 use crate::hlc::Hlc;
 use crate::op::{Op, OpTarget};
 use crate::tag::Tag;
@@ -22,6 +23,7 @@ impl<C: Clock, G: IdGen> Replica<C, G> {
             .missing_task_writes(&snapshot.tasks)
             .chain(self.missing_entry_writes(&snapshot.time_entries))
             .chain(self.missing_tag_writes(&snapshot.tags))
+            .chain(self.missing_folder_writes(&snapshot.folders))
             .filter(|(target, hlc)| {
                 !self
                     .pending
@@ -65,6 +67,25 @@ impl<C: Clock, G: IdGen> Replica<C, G> {
         })
     }
 
+    fn missing_folder_writes(&self, snapshot: &[Folder]) -> impl Iterator<Item = (OpTarget, Hlc)> {
+        let known: BTreeMap<_, _> = snapshot
+            .iter()
+            .map(|folder| (folder.id(), folder))
+            .collect();
+        self.folders.values().flat_map(move |folder| {
+            let held = known
+                .get(&folder.id())
+                .map_or_else(|| Folder::empty(folder.id()), |&folder| folder.clone());
+            folder
+                .writes()
+                .filter(move |(change, hlc)| held.apply(change, *hlc) != held)
+                .map(|(change, hlc)| {
+                    let folder_id = folder.id();
+                    (OpTarget::Folder { folder_id, change }, hlc)
+                })
+        })
+    }
+
     fn missing_entry_writes(
         &self,
         snapshot: &[TimeEntry],
@@ -94,6 +115,7 @@ impl<C: Clock, G: IdGen> Replica<C, G> {
 mod tests {
     use super::super::Snapshot;
     use super::super::test_support::*;
+    use crate::folder::{Folder, FolderChange, FolderId, FolderName};
     use crate::hlc::Hlc;
     use crate::op::{LogId, Op, OpId, OpTarget, Seq};
     use crate::tag::{Tag, TagChange, TagId, TagName};
@@ -109,6 +131,7 @@ mod tests {
             tasks,
             time_entries,
             tags: Vec::new(),
+            folders: Vec::new(),
             seq: None,
         }
     }
@@ -171,6 +194,34 @@ mod tests {
                 Tag::empty(TagId(7))
                     .apply(&TagChange::Name(TagName::new("work").unwrap()), named.hlc),
             ],
+            ..snapshot(RESTORED, Vec::new(), Vec::new())
+        };
+
+        replica.apply_snapshot(&restored).unwrap();
+
+        assert_eq!(writes(&replica), vec![(deleted.target, deleted.hlc)]);
+    }
+
+    #[test]
+    fn republishes_folder_writes_a_replaced_log_lacks() {
+        let named = Op::folder(
+            OpId(900),
+            FolderId(7),
+            Hlc::new(NOW - 10, 0, OTHER),
+            FolderChange::Name(FolderName::new("work").unwrap()),
+        );
+        let deleted = Op::folder(
+            OpId(901),
+            FolderId(7),
+            Hlc::new(NOW - 5, 0, OTHER),
+            FolderChange::Deleted(true),
+        );
+        let mut replica = synced(&[named.clone(), deleted.clone()]);
+        let restored = Snapshot {
+            folders: vec![Folder::empty(FolderId(7)).apply(
+                &FolderChange::Name(FolderName::new("work").unwrap()),
+                named.hlc,
+            )],
             ..snapshot(RESTORED, Vec::new(), Vec::new())
         };
 

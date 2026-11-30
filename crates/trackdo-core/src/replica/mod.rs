@@ -4,6 +4,7 @@
 //! Commands validate user intent, emit operations and apply them locally at
 //! once, so the UI never waits on the network.
 
+mod folder_commands;
 mod healing;
 mod recurrence_commands;
 mod recurrence_pause;
@@ -21,6 +22,7 @@ use std::collections::BTreeMap;
 use thiserror::Error;
 
 use crate::env::{Clock, IdGen};
+use crate::folder::{Folder, FolderId, FolderNameError};
 use crate::hierarchy::Hierarchy;
 use crate::hlc::{DeviceId, Hlc, HlcError};
 use crate::note::NoteError;
@@ -50,6 +52,16 @@ pub enum CommandError {
     TagDeleted(TagId),
     #[error("tag {0:?} already has that name")]
     TagNameTaken(TagId),
+    #[error(transparent)]
+    FolderName(#[from] FolderNameError),
+    #[error("folder {0:?} does not exist")]
+    FolderNotFound(FolderId),
+    #[error("folder {0:?} is deleted")]
+    FolderDeleted(FolderId),
+    #[error("folder {0:?} already has that name")]
+    FolderNameTaken(FolderId),
+    #[error("task {0:?} is below another task, so it is in the folder of its top-level ancestor")]
+    NotTopLevel(TaskId),
     #[error(transparent)]
     RRule(#[from] RRuleError),
     #[error(transparent)]
@@ -98,6 +110,7 @@ pub struct ReplicaState {
     pub tasks: Vec<Task>,
     pub time_entries: Vec<TimeEntry>,
     pub tags: Vec<Tag>,
+    pub folders: Vec<Folder>,
     pub pending: Vec<Op>,
     pub log_id: Option<LogId>,
     pub last_seq: Option<Seq>,
@@ -111,6 +124,7 @@ pub struct Snapshot {
     pub tasks: Vec<Task>,
     pub time_entries: Vec<TimeEntry>,
     pub tags: Vec<Tag>,
+    pub folders: Vec<Folder>,
     pub seq: Option<Seq>,
 }
 
@@ -121,6 +135,7 @@ pub struct Replica<C, G> {
     tasks: BTreeMap<TaskId, Task>,
     entries: BTreeMap<TimeEntryId, TimeEntry>,
     tags: BTreeMap<TagId, Tag>,
+    folders: BTreeMap<FolderId, Folder>,
     pending: Vec<Op>,
     log_id: Option<LogId>,
     last_seq: Option<Seq>,
@@ -135,6 +150,7 @@ impl<C: Clock, G: IdGen> Replica<C, G> {
             tasks: BTreeMap::new(),
             entries: BTreeMap::new(),
             tags: BTreeMap::new(),
+            folders: BTreeMap::new(),
             pending: Vec::new(),
             log_id: None,
             last_seq: None,
@@ -150,6 +166,7 @@ impl<C: Clock, G: IdGen> Replica<C, G> {
             tasks: merge_by_id(state.tasks, Task::id, Task::merge),
             entries: merge_by_id(state.time_entries, TimeEntry::id, TimeEntry::merge),
             tags: merge_by_id(state.tags, Tag::id, Tag::merge),
+            folders: merge_by_id(state.folders, Folder::id, Folder::merge),
             pending: state.pending,
             log_id: state.log_id,
             last_seq: state.last_seq,
@@ -162,6 +179,7 @@ impl<C: Clock, G: IdGen> Replica<C, G> {
             tasks: self.tasks.values().cloned().collect(),
             time_entries: self.entries.values().cloned().collect(),
             tags: self.tags.values().cloned().collect(),
+            folders: self.folders.values().cloned().collect(),
             pending: self.pending.clone(),
             log_id: self.log_id,
             last_seq: self.last_seq,
@@ -278,7 +296,13 @@ impl<C: Clock, G: IdGen> Replica<C, G> {
             .iter()
             .filter_map(TimeEntry::newest_hlc);
         let tag_hlcs = snapshot.tags.iter().filter_map(Tag::newest_hlc);
-        let hlc = match task_hlcs.chain(entry_hlcs).chain(tag_hlcs).max() {
+        let folder_hlcs = snapshot.folders.iter().filter_map(Folder::newest_hlc);
+        let newest = task_hlcs
+            .chain(entry_hlcs)
+            .chain(tag_hlcs)
+            .chain(folder_hlcs)
+            .max();
+        let hlc = match newest {
             Some(newest) => self.hlc.receive(&newest, self.clock.now_millis())?,
             None => self.hlc,
         };
@@ -296,6 +320,10 @@ impl<C: Clock, G: IdGen> Replica<C, G> {
         for tag in &snapshot.tags {
             let merged = self.tag_or_empty(tag.id()).merge(tag);
             self.tags.insert(tag.id(), merged);
+        }
+        for folder in &snapshot.folders {
+            let merged = self.folder_or_empty(folder.id()).merge(folder);
+            self.folders.insert(folder.id(), merged);
         }
         self.hlc = hlc;
         if self.log_id == Some(snapshot.log_id) {
@@ -325,6 +353,13 @@ impl<C: Clock, G: IdGen> Replica<C, G> {
             .get(&id)
             .cloned()
             .unwrap_or_else(|| Tag::empty(id))
+    }
+
+    fn folder_or_empty(&self, id: FolderId) -> Folder {
+        self.folders
+            .get(&id)
+            .cloned()
+            .unwrap_or_else(|| Folder::empty(id))
     }
 
     fn entry_or_empty(&self, id: TimeEntryId, task_id: TaskId) -> TimeEntry {
@@ -375,6 +410,10 @@ impl<C: Clock, G: IdGen> Replica<C, G> {
             OpTarget::Tag { tag_id, change } => {
                 let updated = self.tag_or_empty(*tag_id).apply(change, hlc);
                 self.tags.insert(*tag_id, updated);
+            }
+            OpTarget::Folder { folder_id, change } => {
+                let updated = self.folder_or_empty(*folder_id).apply(change, hlc);
+                self.folders.insert(*folder_id, updated);
             }
         }
     }
@@ -429,6 +468,7 @@ fn merge_by_id<K: Ord, V>(
 mod tests {
     use super::test_support::*;
     use super::*;
+    use crate::folder::{FolderChange, FolderName};
     use crate::task::TaskStatus;
     use crate::time_entry::TimeEntryChange;
 
@@ -574,6 +614,7 @@ mod tests {
             tasks,
             time_entries: Vec::new(),
             tags: Vec::new(),
+            folders: Vec::new(),
             seq,
         }
     }
@@ -600,6 +641,7 @@ mod tests {
                 snapshot_entry(500, task, NOW, TimeEntryChange::StartedAt(Timestamp(300))),
             ],
             tags: Vec::new(),
+            folders: Vec::new(),
             seq: Some(Seq(10)),
         };
 
@@ -632,6 +674,7 @@ mod tests {
                 TimeEntryChange::Deleted(true),
             )],
             tags: Vec::new(),
+            folders: Vec::new(),
             seq: Some(Seq(10)),
         };
 
@@ -664,6 +707,7 @@ mod tests {
                 ),
             ],
             tags: Vec::new(),
+            folders: Vec::new(),
             seq: Some(Seq(1)),
         };
         replica.apply_snapshot(&snapshot).unwrap();
@@ -676,6 +720,39 @@ mod tests {
             replica.time_entry(entry).unwrap().started_at(),
             Some(Timestamp(5))
         );
+    }
+
+    #[test]
+    fn apply_remote_writes_folders_and_snapshots_merge_them() {
+        let mut replica = replica();
+        let folder = FolderId(500);
+        let named = Op::folder(
+            OpId(1),
+            folder,
+            Hlc::new(NOW, 0, OTHER),
+            FolderChange::Name(FolderName::new("work").unwrap()),
+        );
+        replica.apply_remote(&named, Seq(1)).unwrap();
+        let deleted =
+            Folder::empty(folder).apply(&FolderChange::Deleted(true), Hlc::new(NOW + 50, 0, OTHER));
+
+        replica
+            .apply_snapshot(&Snapshot {
+                folders: vec![deleted],
+                ..tasks_only(vec![], Some(Seq(2)))
+            })
+            .unwrap();
+
+        let merged = replica.folder(folder).unwrap();
+        assert_eq!(merged.name().unwrap().as_str(), "work");
+        assert!(merged.is_deleted());
+        assert_eq!(replica.folders().count(), 1);
+        assert!(replica.create("a").unwrap() > TaskId(0));
+        assert!(replica.pending_ops().last().unwrap().hlc > Hlc::new(NOW + 50, 0, OTHER));
+        let state = replica.state();
+        assert_eq!(state.folders, vec![replica.folder(folder).unwrap().clone()]);
+        let restored = Replica::restore(state.clone(), FixedClock(NOW), SequentialIds(1_000));
+        assert_eq!(restored.state(), state);
     }
 
     #[test]
@@ -837,6 +914,7 @@ mod tests {
                 TimeEntryChange::Deleted(true),
             )],
             tags: Vec::new(),
+            folders: Vec::new(),
             seq: Some(Seq(1)),
         };
 

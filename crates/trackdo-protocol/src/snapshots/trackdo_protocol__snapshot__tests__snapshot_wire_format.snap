@@ -1,6 +1,6 @@
 ---
 source: crates/trackdo-protocol/src/snapshot.rs
-expression: "SnapshotDto::from(&Snapshot\n{\n    log_id: LOG, tasks: vec![full_task(), partial_task()], time_entries:\n    vec![stopped_entry(), running_entry()], tags:\n    vec![crate::tag::tests::work_tag()], seq: Some(Seq(42)),\n})"
+expression: "SnapshotDto::from(&Snapshot\n{\n    log_id: LOG, tasks: vec![full_task(), partial_task()], time_entries:\n    vec![stopped_entry(), running_entry()], tags:\n    vec![crate::tag::tests::work_tag()], folders:\n    vec![crate::folder::tests::work_folder()], seq: Some(Seq(42)),\n})"
 ---
 {
   "log_id": "01928f30-0000-7000-8000-000000000001",
@@ -101,6 +101,14 @@ expression: "SnapshotDto::from(&Snapshot\n{\n    log_id: LOG, tasks: vec![full_t
           "device": "01928f39-ffff-7abc-9def-0123456789ab"
         }
       },
+      "folder": {
+        "value": "224569af-9921-5dd0-9416-7bbcccfe3af8",
+        "hlc": {
+          "wall_ms": 1730000001000,
+          "counter": 0,
+          "device": "01928f39-ffff-7abc-9def-0123456789ab"
+        }
+      },
       "tags": []
     },
     {
@@ -131,6 +139,7 @@ expression: "SnapshotDto::from(&Snapshot\n{\n    log_id: LOG, tasks: vec![full_t
       "estimate": null,
       "occurrence_start": null,
       "paused": null,
+      "folder": null,
       "tags": [
         {
           "tag_id": "dc59ba82-d0ee-5fec-b8e2-c6935ec3ee03",
@@ -208,6 +217,29 @@ expression: "SnapshotDto::from(&Snapshot\n{\n    log_id: LOG, tasks: vec![full_t
       },
       "deleted": null,
       "color": null
+    }
+  ],
+  "folders": [
+    {
+      "id": "224569af-9921-5dd0-9416-7bbcccfe3af8",
+      "name": {
+        "value": "work",
+        "hlc": {
+          "wall_ms": 1730000000000,
+          "counter": 0,
+          "device": "01928f39-ffff-7abc-9def-0123456789ab"
+        }
+      },
+      "deleted": null,
+      "color": null,
+      "position": {
+        "value": "V",
+        "hlc": {
+          "wall_ms": 1730000000000,
+          "counter": 0,
+          "device": "01928f39-ffff-7abc-9def-0123456789ab"
+        }
+      }
     }
   ]
 }

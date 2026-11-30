@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use trackdo_core::estimate::Estimate;
+use trackdo_core::folder::{Folder, FolderId};
 use trackdo_core::lww::Lww;
 use trackdo_core::op::{LogId, Seq};
 use trackdo_core::recurrence::Recurrence;
@@ -16,12 +17,13 @@ use trackdo_core::time_entry::{TimeEntry, TimeEntryId, Timestamp};
 
 use crate::date::{decode_date, encode_date};
 use crate::error::{ProtocolError, decode_note, decode_title};
+use crate::folder::FolderDto;
 use crate::op::{HlcDto, TaskPriorityDto, TaskStatusDto};
 use crate::recurrence::RecurrenceDto;
 use crate::tag::TagDto;
 
-/// All tasks, time entries and tags of the log `log_id` as of `seq`. `seq`
-/// is `null` when the log is still empty.
+/// All tasks, time entries, tags and folders of the log `log_id` as of
+/// `seq`. `seq` is `null` when the log is still empty.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SnapshotDto {
     pub log_id: Uuid,
@@ -29,6 +31,7 @@ pub struct SnapshotDto {
     pub tasks: Vec<TaskDto>,
     pub time_entries: Vec<TimeEntryDto>,
     pub tags: Vec<TagDto>,
+    pub folders: Vec<FolderDto>,
 }
 
 /// A task with every field's register, so receivers can merge it exactly.
@@ -65,6 +68,9 @@ pub struct TaskDto {
     pub occurrence_start: Option<RegisterDto<u64>>,
     #[serde(default)]
     pub paused: Option<RegisterDto<bool>>,
+    /// A `null` value means the task was taken out of its folder.
+    #[serde(default)]
+    pub folder: Option<RegisterDto<Option<Uuid>>>,
     /// One register per tag ever written to the task, ordered by tag id.
     #[serde(default)]
     pub tags: Vec<TaskTagDto>,
@@ -109,6 +115,7 @@ impl From<&Snapshot> for SnapshotDto {
                 .map(TimeEntryDto::from)
                 .collect(),
             tags: snapshot.tags.iter().map(TagDto::from).collect(),
+            folders: snapshot.folders.iter().map(FolderDto::from).collect(),
         }
     }
 }
@@ -131,6 +138,11 @@ impl TryFrom<SnapshotDto> for Snapshot {
                 .tags
                 .into_iter()
                 .map(Tag::try_from)
+                .collect::<Result<_, _>>()?,
+            folders: dto
+                .folders
+                .into_iter()
+                .map(Folder::try_from)
                 .collect::<Result<_, _>>()?,
             seq: dto.seq.map(Seq),
         })
@@ -193,6 +205,11 @@ impl From<&Task> for TaskDto {
                 .paused
                 .as_ref()
                 .map(|reg| encode(reg, |paused| *paused)),
+            folder: registers.folder.as_ref().map(|reg| {
+                encode(reg, |folder| {
+                    folder.map(|FolderId(folder)| Uuid::from_u128(folder))
+                })
+            }),
             tags: registers
                 .tags
                 .iter()
@@ -258,6 +275,11 @@ impl TryFrom<TaskDto> for Task {
                 estimate,
                 occurrence_start: dto.occurrence_start.map(|reg| decode(reg, Timestamp)),
                 paused: dto.paused.map(|reg| decode(reg, |paused| paused)),
+                folder: dto.folder.map(|reg| {
+                    decode(reg, |folder| {
+                        folder.map(|folder| FolderId(folder.as_u128()))
+                    })
+                }),
                 tags: decode_task_tags(dto.tags),
             },
         ))
@@ -385,6 +407,10 @@ pub(crate) mod tests {
                 at(1_730_000_001_000),
             )
             .apply(&TaskChange::Paused(true), at(1_730_000_001_000))
+            .apply(
+                &TaskChange::Folder(Some(crate::folder::tests::work_folder().id())),
+                at(1_730_000_001_000),
+            )
     }
 
     fn partial_task() -> Task {
@@ -429,6 +455,7 @@ pub(crate) mod tests {
             tasks: vec![full_task(), partial_task()],
             time_entries: vec![stopped_entry(), running_entry()],
             tags: vec![crate::tag::tests::work_tag()],
+            folders: vec![crate::folder::tests::work_folder()],
             seq: Some(Seq(42)),
         }));
     }
@@ -440,6 +467,7 @@ pub(crate) mod tests {
             tasks: Vec::new(),
             time_entries: Vec::new(),
             tags: Vec::new(),
+            folders: Vec::new(),
             seq: None,
         }));
     }
@@ -453,6 +481,7 @@ pub(crate) mod tests {
             tasks: Vec::new(),
             time_entries: vec![running_entry(), unknown_stop],
             tags: Vec::new(),
+            folders: Vec::new(),
             seq: None,
         };
         let json = serde_json::to_value(SnapshotDto::from(&snapshot)).unwrap();
@@ -513,6 +542,7 @@ pub(crate) mod tests {
         assert_eq!(task.registers().estimate, None);
         assert_eq!(task.registers().occurrence_start, None);
         assert_eq!(task.registers().paused, None);
+        assert_eq!(task.registers().folder, None);
         assert!(task.registers().tags.is_empty());
     }
 
@@ -577,6 +607,7 @@ pub(crate) mod tests {
             prop::option::of(crate::date::tests::any_date()).prop_map(TaskChange::Due),
             prop::option::of(any::<u64>().prop_map(Timestamp)).prop_map(TaskChange::ScheduledAt),
             prop::option::of(any::<u128>().prop_map(TaskId)).prop_map(TaskChange::Parent),
+            prop::option::of(any::<u128>().prop_map(FolderId)).prop_map(TaskChange::Folder),
             prop::option::of(crate::recurrence::tests::any_recurrence())
                 .prop_map(TaskChange::Recurrence),
             prop::option::of(
@@ -629,10 +660,11 @@ pub(crate) mod tests {
             tasks in prop::collection::vec(any_task(), 0..5),
             time_entries in prop::collection::vec(any_entry(), 0..5),
             tags in prop::collection::vec(crate::tag::tests::any_tag(), 0..5),
+            folders in prop::collection::vec(crate::folder::tests::any_folder(), 0..5),
             log_id in any::<u128>().prop_map(LogId),
             seq in prop::option::of(any::<u64>().prop_map(Seq)),
         ) {
-            let snapshot = Snapshot { log_id, tasks, time_entries, tags, seq };
+            let snapshot = Snapshot { log_id, tasks, time_entries, tags, folders, seq };
             let json = serde_json::to_string(&SnapshotDto::from(&snapshot)).unwrap();
             let dto: SnapshotDto = serde_json::from_str(&json).unwrap();
 

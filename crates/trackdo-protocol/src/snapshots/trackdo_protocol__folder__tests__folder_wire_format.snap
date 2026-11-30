@@ -1,0 +1,32 @@
+---
+source: crates/trackdo-protocol/src/folder.rs
+expression: "FolderDto::from(&folder)"
+---
+{
+  "id": "224569af-9921-5dd0-9416-7bbcccfe3af8",
+  "name": {
+    "value": "work",
+    "hlc": {
+      "wall_ms": 1730000000000,
+      "counter": 0,
+      "device": "01928f39-ffff-7abc-9def-0123456789ab"
+    }
+  },
+  "deleted": {
+    "value": true,
+    "hlc": {
+      "wall_ms": 1730000100000,
+      "counter": 0,
+      "device": "01928f39-ffff-7abc-9def-0123456789ab"
+    }
+  },
+  "color": null,
+  "position": {
+    "value": "V",
+    "hlc": {
+      "wall_ms": 1730000000000,
+      "counter": 0,
+      "device": "01928f39-ffff-7abc-9def-0123456789ab"
+    }
+  }
+}

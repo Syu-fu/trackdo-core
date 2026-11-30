@@ -3,6 +3,7 @@
 use super::Replica;
 use crate::date::Date;
 use crate::env::{Clock, IdGen};
+use crate::folder::FolderId;
 use crate::hlc::DeviceId;
 use crate::op::{LogId, OpId, OpTarget};
 use crate::tag::TagId;
@@ -46,6 +47,11 @@ impl IdGen for SequentialIds {
         TagId(self.0)
     }
 
+    fn folder_id(&mut self) -> FolderId {
+        self.0 += 1;
+        FolderId(self.0)
+    }
+
     fn op_id(&mut self) -> OpId {
         self.0 += 1;
         OpId(self.0)
@@ -73,7 +79,7 @@ pub(super) fn changes(replica: &TestReplica) -> Vec<TaskChange> {
         .iter()
         .filter_map(|op| match &op.target {
             OpTarget::Task { change, .. } => Some(change.clone()),
-            OpTarget::TimeEntry { .. } | OpTarget::Tag { .. } => None,
+            OpTarget::TimeEntry { .. } | OpTarget::Tag { .. } | OpTarget::Folder { .. } => None,
         })
         .collect()
 }

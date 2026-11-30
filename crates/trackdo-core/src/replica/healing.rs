@@ -192,6 +192,7 @@ mod tests {
                 tasks: vec![deleted],
                 time_entries: Vec::new(),
                 tags: Vec::new(),
+                folders: Vec::new(),
                 seq: Some(Seq(5)),
             })
             .unwrap();

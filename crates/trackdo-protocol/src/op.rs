@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use trackdo_core::estimate::Estimate;
+use trackdo_core::folder::{FolderChange, FolderId};
 use trackdo_core::hlc::{DeviceId, Hlc};
 use trackdo_core::op::{Op, OpId, OpTarget};
 use trackdo_core::recurrence::Recurrence;
@@ -13,6 +14,7 @@ use trackdo_core::time_entry::{TimeEntryChange, TimeEntryId, Timestamp};
 
 use crate::date::{decode_date, encode_date};
 use crate::error::{ProtocolError, decode_note, decode_title};
+use crate::folder::FolderChangeDto;
 use crate::recurrence::RecurrenceDto;
 use crate::tag::TagChangeDto;
 
@@ -38,6 +40,10 @@ pub enum OpTargetDto {
     Tag {
         tag_id: Uuid,
         change: TagChangeDto,
+    },
+    Folder {
+        folder_id: Uuid,
+        change: FolderChangeDto,
     },
 }
 
@@ -71,6 +77,8 @@ pub enum TaskChangeDto {
     OccurrenceStart(u64),
     /// Whether a repeating task is paused.
     Paused(bool),
+    /// The folder's id, or `null` to take the task out of any folder.
+    Folder(Option<Uuid>),
     /// Adds (`tagged: true`) or removes one tag.
     Tag {
         tag_id: Uuid,
@@ -146,6 +154,10 @@ impl From<&OpTarget> for OpTargetDto {
                 tag_id: Uuid::from_u128(tag_id.0),
                 change: TagChangeDto::from(change),
             },
+            OpTarget::Folder { folder_id, change } => Self::Folder {
+                folder_id: Uuid::from_u128(folder_id.0),
+                change: FolderChangeDto::from(change),
+            },
         }
     }
 }
@@ -171,6 +183,10 @@ impl TryFrom<OpTargetDto> for OpTarget {
             OpTargetDto::Tag { tag_id, change } => Ok(Self::Tag {
                 tag_id: TagId(tag_id.as_u128()),
                 change: TagChange::try_from(change)?,
+            }),
+            OpTargetDto::Folder { folder_id, change } => Ok(Self::Folder {
+                folder_id: FolderId(folder_id.as_u128()),
+                change: FolderChange::try_from(change)?,
             }),
         }
     }
@@ -213,6 +229,9 @@ impl From<&TaskChange> for TaskChangeDto {
             TaskChange::Estimate(estimate) => Self::Estimate(estimate.map(Estimate::minutes)),
             TaskChange::OccurrenceStart(Timestamp(start)) => Self::OccurrenceStart(*start),
             TaskChange::Paused(paused) => Self::Paused(*paused),
+            TaskChange::Folder(folder) => {
+                Self::Folder(folder.map(|FolderId(folder)| Uuid::from_u128(folder)))
+            }
             TaskChange::Tag { tag, tagged } => Self::Tag {
                 tag_id: Uuid::from_u128(tag.0),
                 tagged: *tagged,
@@ -246,6 +265,9 @@ impl TryFrom<TaskChangeDto> for TaskChange {
             )),
             TaskChangeDto::OccurrenceStart(start) => Ok(Self::OccurrenceStart(Timestamp(start))),
             TaskChangeDto::Paused(paused) => Ok(Self::Paused(paused)),
+            TaskChangeDto::Folder(folder) => Ok(Self::Folder(
+                folder.map(|folder| FolderId(folder.as_u128())),
+            )),
             TaskChangeDto::Tag { tag_id, tagged } => Ok(Self::Tag {
                 tag: TagId(tag_id.as_u128()),
                 tagged,
@@ -441,6 +463,13 @@ pub(crate) mod tests {
         insta::assert_json_snapshot!(OpDto::from(&op(TaskChange::OccurrenceStart(Timestamp(
             1_730_100_000_000
         )))));
+    }
+
+    #[test]
+    fn task_folder_op_wire_format() {
+        let folder = FolderId(0x2245_69af_9921_5dd0_9416_7bbc_ccfe_3af8);
+
+        insta::assert_json_snapshot!(OpDto::from(&op(TaskChange::Folder(Some(folder)))));
     }
 
     #[test]
@@ -660,6 +689,7 @@ pub(crate) mod tests {
             .prop_map(TaskChange::Estimate),
             any::<u64>().prop_map(|start| TaskChange::OccurrenceStart(Timestamp(start))),
             any::<bool>().prop_map(TaskChange::Paused),
+            prop::option::of(any::<u128>().prop_map(FolderId)).prop_map(TaskChange::Folder),
             (any::<u128>(), any::<bool>()).prop_map(|(tag, tagged)| TaskChange::Tag {
                 tag: TagId(tag),
                 tagged

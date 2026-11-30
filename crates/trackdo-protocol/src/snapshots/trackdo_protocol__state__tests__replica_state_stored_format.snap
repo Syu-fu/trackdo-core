@@ -104,6 +104,14 @@ expression: "ReplicaStateDto::from(&state())"
           "device": "01928f39-ffff-7abc-9def-0123456789ab"
         }
       },
+      "folder": {
+        "value": "224569af-9921-5dd0-9416-7bbcccfe3af8",
+        "hlc": {
+          "wall_ms": 1730000001000,
+          "counter": 0,
+          "device": "01928f39-ffff-7abc-9def-0123456789ab"
+        }
+      },
       "tags": []
     }
   ],
@@ -143,6 +151,29 @@ expression: "ReplicaStateDto::from(&state())"
       },
       "deleted": null,
       "color": null
+    }
+  ],
+  "folders": [
+    {
+      "id": "224569af-9921-5dd0-9416-7bbcccfe3af8",
+      "name": {
+        "value": "work",
+        "hlc": {
+          "wall_ms": 1730000000000,
+          "counter": 0,
+          "device": "01928f39-ffff-7abc-9def-0123456789ab"
+        }
+      },
+      "deleted": null,
+      "color": null,
+      "position": {
+        "value": "V",
+        "hlc": {
+          "wall_ms": 1730000000000,
+          "counter": 0,
+          "device": "01928f39-ffff-7abc-9def-0123456789ab"
+        }
+      }
     }
   ],
   "pending": [

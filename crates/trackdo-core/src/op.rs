@@ -1,5 +1,6 @@
 //! Operations: the unit of replication between replicas.
 
+use crate::folder::{FolderChange, FolderId};
 use crate::hlc::Hlc;
 use crate::tag::{TagChange, TagId};
 use crate::task::{TaskChange, TaskId};
@@ -44,6 +45,10 @@ pub enum OpTarget {
         tag_id: TagId,
         change: TagChange,
     },
+    Folder {
+        folder_id: FolderId,
+        change: FolderChange,
+    },
 }
 
 impl Op {
@@ -60,6 +65,14 @@ impl Op {
             op_id,
             hlc,
             target: OpTarget::Tag { tag_id, change },
+        }
+    }
+
+    pub const fn folder(op_id: OpId, folder_id: FolderId, hlc: Hlc, change: FolderChange) -> Self {
+        Self {
+            op_id,
+            hlc,
+            target: OpTarget::Folder { folder_id, change },
         }
     }
 

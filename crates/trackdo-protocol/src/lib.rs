@@ -8,6 +8,7 @@
 mod date;
 pub mod error;
 pub mod event;
+pub mod folder;
 pub mod op;
 pub mod recurrence;
 pub mod snapshot;

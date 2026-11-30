@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use crate::date::Date;
 use crate::estimate::Estimate;
+use crate::folder::FolderId;
 use crate::hlc::Hlc;
 use crate::lww::{Lww, join, write};
 use crate::note::Note;
@@ -54,6 +55,8 @@ pub enum TaskChange {
     /// Whether a repeating task is paused: it has no due date and does not
     /// repeat until resumed.
     Paused(bool),
+    /// The folder a top-level task is filed in; `None` takes it out of any.
+    Folder(Option<FolderId>),
     /// Adds or removes one tag, leaving the others as they are.
     Tag {
         tag: TagId,
@@ -78,6 +81,7 @@ pub struct TaskRegisters {
     pub estimate: Option<Lww<Option<Estimate>>>,
     pub occurrence_start: Option<Lww<Timestamp>>,
     pub paused: Option<Lww<bool>>,
+    pub folder: Option<Lww<Option<FolderId>>>,
     /// Whether each tag ever written is on the task.
     pub tags: BTreeMap<TagId, Lww<bool>>,
 }
@@ -106,6 +110,7 @@ impl Task {
                 estimate: None,
                 occurrence_start: None,
                 paused: None,
+                folder: None,
                 tags: BTreeMap::new(),
             },
         }
@@ -206,6 +211,16 @@ impl Task {
                 .is_some_and(|paused| *paused.value())
     }
 
+    /// The folder as written. Tasks below another one are listed in the
+    /// folder of their top-level ancestor instead; see
+    /// [`crate::replica::Replica::folder_of`].
+    pub fn folder(&self) -> Option<FolderId> {
+        self.registers
+            .folder
+            .as_ref()
+            .and_then(|folder| *folder.value())
+    }
+
     /// Ids of the tags on the task, including tags that are deleted or not
     /// received yet.
     pub fn tag_ids(&self) -> impl Iterator<Item = TagId> + '_ {
@@ -276,6 +291,10 @@ impl Task {
                 paused: Some(write(&current.paused, *paused, hlc)),
                 ..current.clone()
             },
+            TaskChange::Folder(folder) => TaskRegisters {
+                folder: Some(write(&current.folder, *folder, hlc)),
+                ..current.clone()
+            },
             TaskChange::Tag { tag, tagged } => {
                 let mut tags = current.tags.clone();
                 tags.insert(*tag, write(&current.tags.get(tag).cloned(), *tagged, hlc));
@@ -306,6 +325,7 @@ impl Task {
             estimate,
             occurrence_start,
             paused,
+            folder,
             tags,
         } = &self.registers;
         let title = title
@@ -345,6 +365,9 @@ impl Task {
         let paused = paused
             .as_ref()
             .map(|paused| (TaskChange::Paused(*paused.value()), paused.hlc()));
+        let folder = folder
+            .as_ref()
+            .map(|folder| (TaskChange::Folder(*folder.value()), folder.hlc()));
         [
             title,
             status,
@@ -358,6 +381,7 @@ impl Task {
             estimate,
             occurrence_start,
             paused,
+            folder,
         ]
         .into_iter()
         .flatten()
@@ -395,6 +419,7 @@ impl Task {
                 estimate: join(&a.estimate, &b.estimate),
                 occurrence_start: join(&a.occurrence_start, &b.occurrence_start),
                 paused: join(&a.paused, &b.paused),
+                folder: join(&a.folder, &b.folder),
                 tags: join_tags(&a.tags, &b.tags),
             },
         }
@@ -555,6 +580,20 @@ mod tests {
     }
 
     #[test]
+    fn folder_follows_newest_write_and_can_be_cleared() {
+        let task = Task::empty(ID);
+        assert_eq!(task.folder(), None);
+
+        let task = task
+            .apply(&TaskChange::Folder(Some(FolderId(1))), at(2, A))
+            .apply(&TaskChange::Folder(Some(FolderId(2))), at(1, B));
+        assert_eq!(task.folder(), Some(FolderId(1)));
+
+        let task = task.apply(&TaskChange::Folder(None), at(3, B));
+        assert_eq!(task.folder(), None);
+    }
+
+    #[test]
     fn due_date_follows_newest_write_and_can_be_cleared() {
         let task = Task::empty(ID);
         assert_eq!(task.due(), None);
@@ -680,6 +719,7 @@ mod tests {
             prop::option::of(1u32..3).prop_map(|time| TaskChange::Estimate(time.map(minutes))),
             (0u64..3).prop_map(|time| TaskChange::OccurrenceStart(Timestamp(time))),
             any::<bool>().prop_map(TaskChange::Paused),
+            prop::option::of(0u128..3).prop_map(|id| TaskChange::Folder(id.map(FolderId))),
             (0u128..3, any::<bool>()).prop_map(|(tag, on)| tagged(TagId(tag), on)),
         ]
     }
@@ -715,6 +755,7 @@ mod tests {
             estimate: Some(Lww::new(Some(minutes(25)), at(9, A))),
             occurrence_start: Some(Lww::new(Timestamp(11), at(10, B))),
             paused: Some(Lww::new(true, at(11, A))),
+            folder: Some(Lww::new(Some(FolderId(5)), at(12, B))),
             tags: BTreeMap::from([(TagId(1), Lww::new(true, at(9, B)))]),
         };
 

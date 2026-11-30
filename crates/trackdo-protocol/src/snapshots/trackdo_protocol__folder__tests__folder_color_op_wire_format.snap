@@ -1,0 +1,20 @@
+---
+source: crates/trackdo-protocol/src/folder.rs
+expression: "OpDto::from(&op(FolderChange::Color(Some(TagColor::Green))))"
+---
+{
+  "op_id": "01928f3a-1b2c-7d4e-8f90-a1b2c3d4e5f6",
+  "hlc": {
+    "wall_ms": 1730000000000,
+    "counter": 0,
+    "device": "01928f39-ffff-7abc-9def-0123456789ab"
+  },
+  "target": {
+    "type": "folder",
+    "folder_id": "224569af-9921-5dd0-9416-7bbcccfe3af8",
+    "change": {
+      "field": "color",
+      "value": "green"
+    }
+  }
+}

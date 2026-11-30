@@ -4,7 +4,9 @@ use thiserror::Error;
 
 use trackdo_core::date::DateError;
 use trackdo_core::estimate::EstimateError;
+use trackdo_core::folder::{FolderName, FolderNameError};
 use trackdo_core::note::{Note, NoteError};
+use trackdo_core::position::PositionError;
 use trackdo_core::recurrence::RecurrenceError;
 use trackdo_core::rrule::RRuleError;
 use trackdo_core::tag::{TagName, TagNameError};
@@ -32,6 +34,13 @@ pub enum ProtocolError {
     /// Tag names are not normalized on receipt either.
     #[error("tag name is not in canonical form")]
     NonCanonicalTagName,
+    #[error("invalid folder name: {0}")]
+    InvalidFolderName(#[from] FolderNameError),
+    /// Folder names are not normalized on receipt either.
+    #[error("folder name is not in canonical form")]
+    NonCanonicalFolderName,
+    #[error("invalid position: {0}")]
+    InvalidPosition(#[from] PositionError),
     #[error("invalid recurrence rule: {0}")]
     InvalidRecurrenceRule(#[from] RRuleError),
     /// Recurrence rules are not normalized on receipt either.
@@ -59,6 +68,14 @@ pub(crate) fn decode_note(raw: &str) -> Result<Note, ProtocolError> {
         return Err(ProtocolError::NonCanonicalNote);
     }
     Ok(note)
+}
+
+pub(crate) fn decode_folder_name(raw: &str) -> Result<FolderName, ProtocolError> {
+    let name = FolderName::new(raw)?;
+    if name.as_str() != raw {
+        return Err(ProtocolError::NonCanonicalFolderName);
+    }
+    Ok(name)
 }
 
 pub(crate) fn decode_tag_name(raw: &str) -> Result<TagName, ProtocolError> {
