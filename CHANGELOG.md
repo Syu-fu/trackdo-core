@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-11-30
+
+### Added
+
+- Skipping occurrences of repeating tasks with `Replica::skip_occurrence`.
+  It moves on to the next occurrence as completing does, stopping the
+  timer, reopening the tasks below and starting a new occurrence. A paused
+  task cannot be skipped (`CommandError::Paused`).
+- `Occurrence`, the record of one occurrence of a repeating task, keyed by
+  the task and the date it was due on and holding its `Resolution`: the
+  `Outcome` (done or skipped) and when it was decided. Completing or
+  skipping a repeating task records the occurrence it was due on, or
+  today's when it has no due date. Devices dealing with the same
+  occurrence concurrently write to the same record, so it is counted once.
+- `Replica::occurrence_counts` counts the occurrences of a task done and
+  skipped, `missed_occurrences` lists the dates of its rule passed over
+  without a record, and `occurrence` and `occurrences` read the records.
+- Stored states written by earlier versions, which lack occurrences, still
+  load.
+
+### Changed
+
+- **Breaking:** `OpTarget` has the `Occurrence` variant, and `Snapshot` and
+  `ReplicaState` an `occurrences` field.
+- **Breaking:** `PROTOCOL_VERSION` is 9. Operations may now record
+  occurrences, and snapshots carry `occurrences`.
+
 ## [0.8.0] - 2026-11-29
 
 ### Added
@@ -261,7 +288,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - JSON wire format for operations and snapshots, with validation on decode.
   - `PROTOCOL_VERSION` = 1.
 
-[Unreleased]: https://github.com/Syu-fu/trackdo-core/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/Syu-fu/trackdo-core/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/Syu-fu/trackdo-core/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/Syu-fu/trackdo-core/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/Syu-fu/trackdo-core/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/Syu-fu/trackdo-core/compare/v0.5.0...v0.6.0
