@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Skipping an occurrence in advance with `Replica::skip_occurrence_on`,
+  such as a weekday off. Completing, skipping and resuming pass over
+  occurrences already done or skipped. On the date the task is due it skips
+  now, and an earlier date resolves a missed occurrence. Only rules counted
+  from the due date have occurrences known in advance
+  (`CommandError::CountedFromCompletion`), and the date must be one the rule
+  names (`CommandError::NotAnOccurrence`).
+- Undoing a skip with `Replica::unskip_occurrence`. The due date stays as
+  it is. Only a skipped occurrence can be unskipped
+  (`CommandError::NotSkipped`).
+- `Recurrence::next_due_except` and `Recurrence::is_occurrence`.
+
+### Changed (Breaking)
+
+- `OccurrenceChange::Resolution` holds an `Option<Resolution>`, and on the
+  wire its `value` may be `null`, which undoes the resolution.
+- `PROTOCOL_VERSION` is 10.
+
 ## [0.9.0] - 2026-11-30
 
 ### Added

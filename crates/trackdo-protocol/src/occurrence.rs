@@ -31,7 +31,8 @@ pub struct ResolutionDto {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "field", content = "value", rename_all = "snake_case")]
 pub enum OccurrenceChangeDto {
-    Resolution(ResolutionDto),
+    /// `null` undoes an earlier resolution.
+    Resolution(Option<ResolutionDto>),
 }
 
 /// An occurrence with every field's register, so receivers can merge it
@@ -41,7 +42,7 @@ pub struct OccurrenceDto {
     pub task_id: Uuid,
     /// `YYYY-MM-DD`.
     pub date: String,
-    pub resolution: Option<RegisterDto<ResolutionDto>>,
+    pub resolution: Option<RegisterDto<Option<ResolutionDto>>>,
 }
 
 impl From<Outcome> for OutcomeDto {
@@ -84,7 +85,7 @@ impl From<&OccurrenceChange> for OccurrenceChangeDto {
     fn from(change: &OccurrenceChange) -> Self {
         match change {
             OccurrenceChange::Resolution(resolution) => {
-                Self::Resolution(ResolutionDto::from(*resolution))
+                Self::Resolution(resolution.map(ResolutionDto::from))
             }
         }
     }
@@ -94,7 +95,7 @@ impl From<OccurrenceChangeDto> for OccurrenceChange {
     fn from(dto: OccurrenceChangeDto) -> Self {
         match dto {
             OccurrenceChangeDto::Resolution(resolution) => {
-                Self::Resolution(Resolution::from(resolution))
+                Self::Resolution(resolution.map(Resolution::from))
             }
         }
     }
@@ -106,7 +107,7 @@ impl From<&Occurrence> for OccurrenceDto {
             task_id: Uuid::from_u128(occurrence.task_id().0),
             date: encode_date(occurrence.date()),
             resolution: occurrence.resolution_register().map(|reg| RegisterDto {
-                value: ResolutionDto::from(*reg.value()),
+                value: reg.value().map(ResolutionDto::from),
                 hlc: HlcDto::from(reg.hlc()),
             }),
         }
@@ -119,7 +120,7 @@ impl TryFrom<OccurrenceDto> for Occurrence {
     fn try_from(dto: OccurrenceDto) -> Result<Self, Self::Error> {
         let resolution = dto
             .resolution
-            .map(|reg| Lww::new(Resolution::from(reg.value), reg.hlc.into()));
+            .map(|reg| Lww::new(reg.value.map(Resolution::from), reg.hlc.into()));
         Ok(Self::from_registers(
             TaskId(dto.task_id.as_u128()),
             decode_date(&dto.date)?,
@@ -151,10 +152,10 @@ pub(crate) mod tests {
     }
 
     fn skipped() -> OccurrenceChange {
-        OccurrenceChange::Resolution(Resolution {
+        OccurrenceChange::Resolution(Some(Resolution {
             outcome: Outcome::Skipped,
             at: Timestamp(1_730_000_000_000),
-        })
+        }))
     }
 
     pub(crate) fn skipped_occurrence() -> Occurrence {
@@ -169,6 +170,17 @@ pub(crate) mod tests {
             day(),
             at(1_730_000_000_000),
             skipped(),
+        )));
+    }
+
+    #[test]
+    fn unskip_op_wire_format() {
+        insta::assert_json_snapshot!(OpDto::from(&Op::occurrence(
+            OpId(0x0192_8f3a_1b2c_7d4e_8f90_a1b2_c3d4_e5f7),
+            TASK,
+            day(),
+            at(1_730_000_000_001),
+            OccurrenceChange::Resolution(None),
         )));
     }
 
@@ -189,15 +201,15 @@ pub(crate) mod tests {
     }
 
     fn any_change() -> impl Strategy<Value = OccurrenceChange> {
-        (prop::bool::ANY, any::<u64>()).prop_map(|(done, at)| {
-            OccurrenceChange::Resolution(Resolution {
+        prop::option::of((prop::bool::ANY, any::<u64>())).prop_map(|resolution| {
+            OccurrenceChange::Resolution(resolution.map(|(done, at)| Resolution {
                 outcome: if done {
                     Outcome::Done
                 } else {
                     Outcome::Skipped
                 },
                 at: Timestamp(at),
-            })
+            }))
         })
     }
 

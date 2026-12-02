@@ -60,13 +60,32 @@ impl Recurrence {
     /// completion, it is the occurrence after `today` in the series that
     /// starts on `today`.
     pub fn next_due(&self, due: Option<Date>, today: Date) -> Option<Date> {
+        self.next_due_except(due, today, |_| false)
+    }
+
+    /// [`Self::next_due`], passing over the occurrences `dealt_with`, such as
+    /// ones skipped in advance. Only occurrences from the due date are known
+    /// in advance, so the completion basis ignores `dealt_with`.
+    pub fn next_due_except(
+        &self,
+        due: Option<Date>,
+        today: Date,
+        dealt_with: impl Fn(Date) -> bool,
+    ) -> Option<Date> {
         match self.basis {
-            RecurrenceBasis::Due => self
-                .rule
-                .occurrences(self.start)
-                .find(|&date| date >= today && due.is_none_or(|due| date > due)),
+            RecurrenceBasis::Due => self.rule.occurrences(self.start).find(|&date| {
+                date >= today && due.is_none_or(|due| date > due) && !dealt_with(date)
+            }),
             RecurrenceBasis::Completion => self.rule.next_after(today, today),
         }
+    }
+
+    /// Whether the rule names `date`, counting from the start.
+    pub fn is_occurrence(&self, date: Date) -> bool {
+        self.rule
+            .occurrences(self.start)
+            .take_while(|&occurrence| occurrence <= date)
+            .any(|occurrence| occurrence == date)
     }
 }
 
@@ -189,5 +208,53 @@ mod tests {
             Some(day(11, 10))
         );
         assert_eq!(until.next_due(Some(day(11, 10)), day(11, 10)), None);
+    }
+
+    #[test]
+    fn due_basis_passes_over_occurrences_already_dealt_with() {
+        let weekly = mondays(RecurrenceBasis::Due);
+        let dealt_with = |date: Date| date == day(11, 9) || date == day(11, 16);
+
+        assert_eq!(
+            weekly.next_due_except(Some(day(11, 2)), day(11, 3), dealt_with),
+            Some(day(11, 23))
+        );
+        assert_eq!(
+            weekly.next_due_except(None, day(11, 9), dealt_with),
+            Some(day(11, 23))
+        );
+    }
+
+    #[test]
+    fn completion_basis_ignores_occurrences_dealt_with() {
+        let weekly = mondays(RecurrenceBasis::Completion);
+
+        assert_eq!(
+            weekly.next_due_except(Some(day(11, 2)), day(11, 9), |_| true),
+            Some(day(11, 16))
+        );
+    }
+
+    #[test]
+    fn an_ended_rule_with_every_occurrence_dealt_with_has_no_next_due_date() {
+        let twice = recurrence("FREQ=WEEKLY;COUNT=2", day(11, 2), RecurrenceBasis::Due);
+
+        assert_eq!(
+            twice.next_due_except(Some(day(11, 2)), day(11, 2), |_| true),
+            None
+        );
+    }
+
+    #[test]
+    fn knows_its_occurrences() {
+        let weekly = mondays(RecurrenceBasis::Due);
+        let twice = recurrence("FREQ=WEEKLY;COUNT=2", day(11, 2), RecurrenceBasis::Due);
+
+        assert!(weekly.is_occurrence(day(11, 2)));
+        assert!(weekly.is_occurrence(day(12, 28)));
+        assert!(!weekly.is_occurrence(day(11, 3)));
+        assert!(!weekly.is_occurrence(day(10, 26)));
+        assert!(twice.is_occurrence(day(11, 9)));
+        assert!(!twice.is_occurrence(day(11, 16)));
     }
 }

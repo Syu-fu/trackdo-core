@@ -17,4 +17,4 @@ pub mod state;
 pub mod tag;
 
 /// Version of the sync protocol. Bump on any incompatible wire change.
-pub const PROTOCOL_VERSION: u32 = 9;
+pub const PROTOCOL_VERSION: u32 = 10;

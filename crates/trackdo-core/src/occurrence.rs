@@ -25,7 +25,8 @@ pub struct Resolution {
 /// A write to a single occurrence field.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OccurrenceChange {
-    Resolution(Resolution),
+    /// `None` undoes an earlier resolution, such as a skip made in advance.
+    Resolution(Option<Resolution>),
 }
 
 /// One occurrence of a repeating task, identified by its task and the date
@@ -35,7 +36,7 @@ pub enum OccurrenceChange {
 pub struct Occurrence {
     task_id: TaskId,
     date: Date,
-    resolution: Option<Lww<Resolution>>,
+    resolution: Option<Lww<Option<Resolution>>>,
 }
 
 impl Occurrence {
@@ -48,7 +49,7 @@ impl Occurrence {
     pub const fn from_registers(
         task_id: TaskId,
         date: Date,
-        resolution: Option<Lww<Resolution>>,
+        resolution: Option<Lww<Option<Resolution>>>,
     ) -> Self {
         Self {
             task_id,
@@ -70,15 +71,15 @@ impl Occurrence {
         (self.task_id, self.date)
     }
 
-    pub const fn resolution_register(&self) -> Option<&Lww<Resolution>> {
+    pub const fn resolution_register(&self) -> Option<&Lww<Option<Resolution>>> {
         self.resolution.as_ref()
     }
 
-    /// `None` until a resolution has been received.
+    /// `None` until a resolution has been received, or once it is undone.
     pub fn resolution(&self) -> Option<Resolution> {
         self.resolution
             .as_ref()
-            .map(|resolution| *resolution.value())
+            .and_then(|resolution| *resolution.value())
     }
 
     pub fn outcome(&self) -> Option<Outcome> {
@@ -143,10 +144,10 @@ mod tests {
     }
 
     fn resolved(outcome: Outcome, at: u64) -> OccurrenceChange {
-        OccurrenceChange::Resolution(Resolution {
+        OccurrenceChange::Resolution(Some(Resolution {
             outcome,
             at: Timestamp(at),
-        })
+        }))
     }
 
     #[test]
@@ -189,6 +190,17 @@ mod tests {
     }
 
     #[test]
+    fn a_cleared_resolution_leaves_the_occurrence_unresolved() {
+        let occurrence = Occurrence::empty(TASK, day())
+            .apply(&resolved(Outcome::Skipped, 500), at(1, A))
+            .apply(&OccurrenceChange::Resolution(None), at(2, A));
+
+        assert_eq!(occurrence.resolution(), None);
+        assert_eq!(occurrence.outcome(), None);
+        assert_eq!(occurrence.newest_hlc(), Some(at(2, A)));
+    }
+
+    #[test]
     fn writes_rebuild_the_occurrence() {
         let occurrence =
             Occurrence::empty(TASK, day()).apply(&resolved(Outcome::Done, 500), at(1, A));
@@ -214,13 +226,15 @@ mod tests {
     }
 
     fn any_change() -> impl Strategy<Value = OccurrenceChange> {
-        (prop::bool::ANY, 0..10_000_u64).prop_map(|(done, time)| {
-            let outcome = if done {
-                Outcome::Done
-            } else {
-                Outcome::Skipped
-            };
-            resolved(outcome, time)
+        prop::option::of((prop::bool::ANY, 0..10_000_u64)).prop_map(|resolution| {
+            resolution.map_or(OccurrenceChange::Resolution(None), |(done, time)| {
+                let outcome = if done {
+                    Outcome::Done
+                } else {
+                    Outcome::Skipped
+                };
+                resolved(outcome, time)
+            })
         })
     }
 

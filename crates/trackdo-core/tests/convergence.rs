@@ -391,6 +391,10 @@ enum Edit {
     Rename(usize, String),
     Complete(usize),
     Skip(usize),
+    /// Day of October 2026 to skip in advance.
+    SkipOn(usize, u8),
+    /// Day of October 2026 to undo the skip of.
+    Unskip(usize, u8),
     Reopen(usize),
     Delete(usize),
     SetPriority(usize, TaskPriority),
@@ -471,6 +475,8 @@ fn edit() -> impl Strategy<Value = Edit> {
         1 => (i(), title()).prop_map(|(i, t)| Edit::Rename(i, t)),
         1 => i().prop_map(Edit::Complete),
         1 => i().prop_map(Edit::Skip),
+        1 => (i(), 1u8..=31).prop_map(|(i, day)| Edit::SkipOn(i, day)),
+        1 => (i(), 1u8..=31).prop_map(|(i, day)| Edit::Unskip(i, day)),
         1 => i().prop_map(Edit::Reopen),
         1 => i().prop_map(Edit::Delete),
         1 => (i(), priority()).prop_map(|(i, p)| Edit::SetPriority(i, p)),
@@ -556,6 +562,14 @@ fn run_edit(node: &mut Node, edit: &Edit) {
         Edit::Rename(_, title) => on(node, task, |r, id| r.rename(id, title)),
         Edit::Complete(_) => on(node, task, Replica::complete),
         Edit::Skip(_) => on(node, task, Replica::skip_occurrence),
+        Edit::SkipOn(_, day) => {
+            let date = Date::new(2026, 10, *day).unwrap();
+            on(node, task, |r, id| r.skip_occurrence_on(id, date))
+        }
+        Edit::Unskip(_, day) => {
+            let date = Date::new(2026, 10, *day).unwrap();
+            on(node, task, |r, id| r.unskip_occurrence(id, date))
+        }
         Edit::Reopen(_) => on(node, task, Replica::reopen),
         Edit::Delete(_) => on(node, task, Replica::delete),
         Edit::SetPriority(_, priority) => on(node, task, |r, id| r.set_priority(id, *priority)),
@@ -607,6 +621,9 @@ fn run_edit(node: &mut Node, edit: &Edit) {
             | CommandError::TagNameTaken(_)
             | CommandError::NotRepeating(_)
             | CommandError::Paused(_)
+            | CommandError::CountedFromCompletion(_)
+            | CommandError::NotAnOccurrence { .. }
+            | CommandError::NotSkipped { .. }
             | CommandError::FolderDeleted(_)
             | CommandError::FolderNameTaken(_)
             | CommandError::NotTopLevel(_),
@@ -627,6 +644,8 @@ fn edit_index(edit: &Edit) -> usize {
         Edit::Rename(i, _)
         | Edit::Complete(i)
         | Edit::Skip(i)
+        | Edit::SkipOn(i, _)
+        | Edit::Unskip(i, _)
         | Edit::Reopen(i)
         | Edit::Delete(i)
         | Edit::SetPriority(i, _)

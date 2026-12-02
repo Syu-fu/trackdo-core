@@ -21,7 +21,7 @@ impl<C: Clock, G: IdGen> Replica<C, G> {
     }
 
     /// Lets a paused `id` repeat again from today, skipping the occurrences
-    /// missed while paused. A new occurrence begins: the task becomes due
+    /// missed while paused and passing over ones skipped in advance. A new occurrence begins: the task becomes due
     /// on the date it would next be due if done today, and is to do. Once
     /// the rule has ended, the task stays without a due date. Resuming a
     /// task that is not paused does nothing.
@@ -30,9 +30,11 @@ impl<C: Clock, G: IdGen> Replica<C, G> {
         if !task.is_paused() {
             return Ok(());
         }
-        let next = task
-            .recurrence()
-            .and_then(|recurrence| recurrence.next_due(None, self.clock.today()));
+        let next = task.recurrence().and_then(|recurrence| {
+            recurrence.next_due_except(None, self.clock.today(), |date| {
+                self.is_dealt_with(id, date)
+            })
+        });
         let mut changes = vec![TaskChange::Paused(false)];
         if let Some(next) = next {
             changes.extend([

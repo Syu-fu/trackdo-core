@@ -270,10 +270,10 @@ mod tests {
             TASK,
             Date::new(2026, 11, 2).unwrap(),
             Hlc::new(NOW - 10, 0, OTHER),
-            OccurrenceChange::Resolution(Resolution {
+            OccurrenceChange::Resolution(Some(Resolution {
                 outcome: Outcome::Skipped,
                 at: Timestamp(NOW - 10),
-            }),
+            })),
         );
         let mut replica = synced(&[skipped.clone()]);
 

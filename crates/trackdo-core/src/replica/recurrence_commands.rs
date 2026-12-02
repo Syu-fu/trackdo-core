@@ -2,7 +2,7 @@
 
 use super::{CommandError, Replica};
 use crate::env::{Clock, IdGen};
-use crate::occurrence::{OccurrenceChange, Outcome, Resolution};
+use crate::occurrence::Outcome;
 use crate::op::OpTarget;
 use crate::recurrence::{Recurrence, RecurrenceBasis};
 use crate::rrule::RRule;
@@ -37,7 +37,8 @@ impl<C: Clock, G: IdGen> Replica<C, G> {
     ///
     /// A repeating task records `outcome` for the occurrence it is due on,
     /// or today's when it has no due date. It becomes due on its next
-    /// occurrence and stays to do, unscheduled, and the completed tasks below
+    /// occurrence not dealt with yet, passing over ones skipped in advance,
+    /// and stays to do, unscheduled, and the completed tasks below
     /// it are reopened, so a checklist under it starts over. The next
     /// occurrence begins now, so time spent on it is counted apart from the
     /// earlier ones. Once the rule has ended, the task is completed like any
@@ -45,17 +46,12 @@ impl<C: Clock, G: IdGen> Replica<C, G> {
     pub(super) fn completion(&self, id: TaskId, outcome: Outcome) -> Vec<OpTarget> {
         let task = &self.tasks[&id];
         let today = self.clock.today();
-        let record = task.recurrence().map(|_| OpTarget::Occurrence {
-            task_id: id,
-            date: task.due().unwrap_or(today),
-            change: OccurrenceChange::Resolution(Resolution {
-                outcome,
-                at: self.now(),
-            }),
-        });
-        let next = task
+        let record = task
             .recurrence()
-            .and_then(|recurrence| recurrence.next_due(task.due(), today));
+            .map(|_| self.resolve(id, task.due().unwrap_or(today), Some(outcome)));
+        let next = task.recurrence().and_then(|recurrence| {
+            recurrence.next_due_except(task.due(), today, |date| self.is_dealt_with(id, date))
+        });
         let Some(next) = next else {
             let done = OpTarget::Task {
                 task_id: id,

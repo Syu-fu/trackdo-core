@@ -61,7 +61,8 @@ client: apply_remote ◀────────── GET /events (SSE) ──�
   occurrence it was due on as done or skipped. An occurrence is identified
   by its task and date, so devices dealing with the same one offline count
   it once. Occurrences of the rule passed over without a record are
-  reported as missed.
+  reported as missed. A later occurrence can be skipped in advance, such as
+  a day off, and moving on passes over it.
 - **Folders** – top-level tasks are filed in folders, and the tasks below
   them follow. Folder ids derive from names, as tag ids do. Folders are
   ordered by fractional indices, so moving one writes only its own

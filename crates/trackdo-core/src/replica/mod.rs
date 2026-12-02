@@ -75,6 +75,12 @@ pub enum CommandError {
     NotRepeating(TaskId),
     #[error("task {0:?} is paused")]
     Paused(TaskId),
+    #[error("task {0:?} repeats from its completions, so its occurrences are not known in advance")]
+    CountedFromCompletion(TaskId),
+    #[error("task {task:?} does not repeat on {date:?}")]
+    NotAnOccurrence { task: TaskId, date: Date },
+    #[error("the occurrence of task {task:?} on {date:?} is not skipped")]
+    NotSkipped { task: TaskId, date: Date },
     #[error("moving {task:?} under {parent:?} would create a cycle")]
     Cycle { task: TaskId, parent: TaskId },
     #[error("time entry {0:?} does not exist")]
@@ -803,15 +809,15 @@ mod tests {
         let task = TaskId(500);
         let date = Date::new(2026, 11, 2).unwrap();
         let done = |at| {
-            OccurrenceChange::Resolution(Resolution {
+            OccurrenceChange::Resolution(Some(Resolution {
                 outcome: Outcome::Done,
                 at: Timestamp(at),
-            })
+            }))
         };
-        let skipped = OccurrenceChange::Resolution(Resolution {
+        let skipped = OccurrenceChange::Resolution(Some(Resolution {
             outcome: Outcome::Skipped,
             at: Timestamp(NOW),
-        });
+        }));
         let remote = Op::occurrence(OpId(1), task, date, Hlc::new(NOW, 0, OTHER), done(NOW));
         replica.apply_remote(&remote, Seq(1)).unwrap();
         let newer = Occurrence::empty(task, date).apply(&skipped, Hlc::new(NOW + 50, 0, OTHER));
