@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-02
+
 ### Added
 
 - Skipping an occurrence in advance with `Replica::skip_occurrence_on`,
@@ -308,7 +310,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - JSON wire format for operations and snapshots, with validation on decode.
   - `PROTOCOL_VERSION` = 1.
 
-[Unreleased]: https://github.com/Syu-fu/trackdo-core/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/Syu-fu/trackdo-core/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/Syu-fu/trackdo-core/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/Syu-fu/trackdo-core/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/Syu-fu/trackdo-core/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/Syu-fu/trackdo-core/compare/v0.6.0...v0.7.0
